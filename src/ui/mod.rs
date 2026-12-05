@@ -260,6 +260,38 @@ pub(crate) fn pad_right(text: &str, width: usize) -> String {
     format!("{text}{}", " ".repeat(width.saturating_sub(text.width())))
 }
 
+/// Wrap to display cells so a scrollable panel can measure its content.
+/// A long word can break across lines, but a grapheme stays together.
+fn wrap_text(text: &str, width: u16, style: Style) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let word_width = Span::raw(word).width();
+        if !line.is_empty() && used + 1 + word_width > width as usize {
+            lines.push(Line::from(std::mem::take(&mut line)).style(style));
+            used = 0;
+        }
+        if !line.is_empty() {
+            line.push(' ');
+            used += 1;
+        }
+        for grapheme in word.graphemes(true) {
+            let size = Span::raw(grapheme).width();
+            if used + size > width as usize && !line.is_empty() {
+                lines.push(Line::from(std::mem::take(&mut line)).style(style));
+                used = 0;
+            }
+            line.push_str(grapheme);
+            used += size;
+        }
+    }
+    if !line.is_empty() {
+        lines.push(Line::from(line).style(style));
+    }
+    lines
+}
+
 /// Centered modal rect used by the settings and article overlays.
 pub(crate) fn centered(r: Rect, width: u16, height: u16) -> Rect {
     let w = width.min(r.width.saturating_sub(2));
@@ -468,14 +500,13 @@ fn footer_line(app: &App, area: Rect) -> (Paragraph<'static>, Vec<(Rect, hits::B
         " ↑↓/jk scroll · pgup/pgdn page · ⏎ open in browser · esc/v close".to_string()
     } else if app.calendar_overlay.is_some() {
         " ↑↓/jk scroll · pgup/pgdn page · ⏎ open event · esc/v close".to_string()
-    } else if app.help.open {
-        " ↑↓/jk scroll · pgup/pgdn page · esc/? close".to_string()
     } else if app.category_picker.open {
         " ↑↓ move · space toggle · o only this · a all · enter apply · esc cancel".to_string()
     } else {
         String::new()
     };
-    let mut spans = if hints.is_empty() {
+    // Help fits its own controls to the modal, including in bare mode.
+    let mut spans = if hints.is_empty() && !app.help.open {
         let (spans, hint_pills) = hint_spans(app);
         pills = hint_pills;
         spans

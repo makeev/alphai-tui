@@ -3,15 +3,16 @@
 //! render over the live `Keymap`, so a remap shows up here too.
 
 use ratatui::Frame;
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::App;
-use crate::keymap::{Action, action_name};
-use crate::theme::Theme;
-use crate::ui::centered;
+use crate::keymap::{ACTIONS, Action, action_name};
 use crate::ui::hits::Modal;
+use crate::ui::{centered, pad_right, wrap_text};
 
 /// One line of the table. The coverage test walks `ACTIONS` against this
 /// table, so a new action cannot ship without a help row.
@@ -21,118 +22,178 @@ enum Row {
     Fixed(&'static str, &'static str),
 }
 
-static ROWS: &[Row] = &[
+static GENERAL: &[Row] = &[
     Row::Group("Global"),
-    Row::Act(Action::Help, "this help"),
+    Row::Act(Action::Help, "show or hide help"),
     Row::Act(Action::Settings, "open settings"),
-    Row::Act(Action::Refresh, "refresh prices and visible data"),
-    Row::Act(Action::ToggleBare, "bare mode: hide the header and footer"),
-    Row::Act(
-        Action::ToggleMouse,
-        "mouse on or off (off: terminal selects)",
-    ),
-    Row::Act(Action::NextTheme, "next color preset (Save keeps it)"),
+    Row::Act(Action::Refresh, "refresh prices and data"),
+    Row::Act(Action::ToggleBare, "toggle header/footer"),
+    Row::Act(Action::ToggleMouse, "toggle mouse capture"),
+    Row::Act(Action::NextTheme, "next color preset"),
     Row::Act(Action::PrevTheme, "previous color preset"),
+    Row::Act(Action::Quit, "quit"),
+    Row::Fixed("esc", "close overlay or quit"),
+    Row::Fixed("ctrl-c", "force quit"),
+    Row::Group("Navigate"),
     Row::Act(Action::NextView, "next view"),
     Row::Act(Action::PrevView, "previous view"),
     Row::Fixed("1-9", "jump to a view"),
-    Row::Act(Action::AddTicker, "add a ticker to the watchlist"),
-    Row::Act(Action::FindTicker, "find a ticker in the watchlist"),
+    Row::Act(Action::Up, "previous ticker or row"),
+    Row::Act(Action::Down, "down, page at feed end"),
+    Row::Act(Action::Left, "previous ticker"),
+    Row::Act(Action::Right, "next ticker"),
+    Row::Act(Action::PageUp, "scroll up one page"),
+    Row::Act(Action::PageDown, "scroll down one page"),
+    Row::Act(Action::Open, "open source or earnings"),
+    Row::Act(Action::Card, "read the selected item"),
+];
+
+static BY_VIEW: &[Row] = &[
+    Row::Group("Watchlist & portfolio"),
+    Row::Act(Action::AddTicker, "add a ticker"),
+    Row::Act(Action::FindTicker, "find a watchlist ticker"),
     Row::Act(Action::RemoveTicker, "remove the selected ticker"),
-    Row::Act(Action::Position, "set what you hold of the ticker"),
-    Row::Act(Action::PriceAlert, "price alert: set, rearm or clear"),
-    Row::Act(Action::Quit, "quit"),
-    Row::Fixed("esc", "quit, close an overlay"),
-    Row::Fixed("ctrl-c", "force quit"),
-    Row::Group("Navigate"),
-    Row::Act(Action::Up, "move up (ticker, article or event)"),
-    Row::Act(Action::Down, "move down; last article row loads more"),
-    Row::Act(Action::Left, "previous ticker (News/Insider/Earnings)"),
-    Row::Act(Action::Right, "next ticker (News/Insider/Earnings)"),
-    Row::Act(Action::PageUp, "page up (card, earnings or calendar)"),
-    Row::Act(Action::PageDown, "page down (card, earnings or calendar)"),
-    Row::Act(Action::Open, "open source or the event's earnings"),
-    Row::Act(Action::Card, "article or Calendar event details"),
-    Row::Group("News & Insider"),
-    Row::Act(Action::CycleScope, "news scope · filters · Summary order"),
-    Row::Act(Action::CycleLayout, "layout: News · Insider · Summary"),
-    Row::Act(Action::ScoreUp, "raise the feed score filter"),
-    Row::Act(Action::ScoreDown, "lower the feed score filter"),
-    Row::Act(Action::Categories, "pick the news categories to show"),
-    Row::Act(Action::InsiderChart, "insider trades chart: 3m, 12m, off"),
+    Row::Act(Action::Position, "edit the selected holding"),
+    Row::Act(Action::PriceAlert, "set, rearm or clear an alert"),
+    Row::Group("Feeds & layouts"),
+    Row::Act(Action::CycleScope, "cycle scope, filter or order"),
+    Row::Act(Action::CycleLayout, "News/Insider/Summary layout"),
+    Row::Act(Action::ScoreUp, "raise the minimum feed score"),
+    Row::Act(Action::ScoreDown, "lower the minimum feed score"),
+    Row::Act(Action::Categories, "choose news categories"),
+    Row::Act(Action::InsiderChart, "Form 4 window (3m, 12m, off)"),
     Row::Group("Chart"),
     Row::Act(Action::ChartStyle, "candles or line chart"),
-    Row::Act(Action::ToggleSma, "toggle the moving average overlays"),
+    Row::Act(Action::ToggleSma, "toggle moving averages"),
     Row::Act(Action::ToggleRsi, "toggle the RSI panel"),
     Row::Act(Action::ToggleVolume, "toggle the volume panel"),
-    Row::Act(Action::NewsMarkers, "mark the ticker's news on the candles"),
-    Row::Act(
-        Action::ToggleExtended,
-        "draw pre and post market candles (yahoo)",
-    ),
-    Row::Act(Action::MaType, "average the overlays simple or exp"),
-    Row::Act(Action::NextPreset, "next range and interval preset"),
-    Row::Act(Action::PrevPreset, "previous range and interval preset"),
+    Row::Act(Action::NewsMarkers, "mark news on the candles"),
+    Row::Act(Action::ToggleExtended, "pre/post-market candles"),
+    Row::Act(Action::MaType, "simple or exponential MA"),
+    Row::Act(Action::NextPreset, "next range and interval"),
+    Row::Act(Action::PrevPreset, "previous range and interval"),
 ];
 
 pub fn render(f: &mut Frame, app: &mut App) {
-    let mut lines: Vec<Line> = Vec::new();
-    for row in ROWS {
-        match row {
-            Row::Group(title) => {
-                if !lines.is_empty() {
-                    lines.push(Line::from(""));
-                }
-                lines.push(Line::from(Span::styled(
-                    *title,
-                    Style::new().fg(app.theme.accent).bold(),
-                )));
+    const GAP: u16 = 2;
+    const MIN_COLUMN: u16 = 51;
+    // Two cells outside each side of the modal and one for each border.
+    let available = f.area().width.saturating_sub(6);
+    let wide = available >= 2 * MIN_COLUMN + GAP;
+    let (width, columns) = if wide {
+        let w = ((available - GAP) / 2).min(65);
+        (
+            w,
+            vec![
+                column(GENERAL.iter(), app, w, 9),
+                column(BY_VIEW.iter(), app, w, 3),
+            ],
+        )
+    } else {
+        let w = available.min(70);
+        (w, vec![column(GENERAL.iter().chain(BY_VIEW), app, w, 9)])
+    };
+    let rows = columns.iter().map(Vec::len).max().unwrap_or_default();
+    let height = u16::try_from(rows).unwrap_or(u16::MAX);
+    let box_width = if wide { width * 2 + GAP } else { width };
+    let area = centered(f.area(), box_width + 2, height.saturating_add(2));
+    let max_scroll = height.saturating_sub(area.height.saturating_sub(2));
+    app.help.scroll = app.help.scroll.min(max_scroll);
+    let mut footer = String::from(" esc close ");
+    if max_scroll > 0 {
+        for (actions, label) in [
+            ([Action::Up, Action::Down], "scroll"),
+            ([Action::PageUp, Action::PageDown], "page"),
+        ] {
+            let keys = app.keymap.labels(&actions);
+            let hint = format!("· {keys} {label} ");
+            if !keys.is_empty() && footer.width() + hint.width() <= usize::from(box_width) {
+                footer.push_str(&hint);
             }
-            Row::Act(action, what) => lines.push(help_line(
-                app.keymap.action_labels(*action),
-                what,
-                action_name(*action),
-                &app.theme,
-            )),
-            Row::Fixed(keys, what) => lines.push(help_line(keys.to_string(), what, "", &app.theme)),
         }
     }
-
-    // Wide enough for the longest config name: at 66 the name column had
-    // 13 columns and silently clipped `extended_hours` down to a name that
-    // would not have worked if a reader copied it into their config.
-    let area = centered(
-        f.area(),
-        72.min(f.area().width.saturating_sub(4)),
-        (lines.len() as u16 + 2).min(f.area().height.saturating_sub(2)),
-    );
     f.render_widget(Clear, area);
+    let config_hint = if box_width >= 42 {
+        " [keybindings] in config.toml "
+    } else if box_width >= 22 {
+        " [keybindings] "
+    } else {
+        ""
+    };
     let block = app
         .theme
         .modal()
         .title(app.theme.heading(" Keys "))
-        .title_bottom(
-            Line::from(" remap: [keybindings] in config.toml · esc close ")
-                .style(app.theme.subtle()),
+        .title_top(
+            Line::from(config_hint)
+                .style(app.theme.subtle())
+                .right_aligned(),
         )
+        .title_bottom(Line::from(footer).style(app.theme.subtle()))
         .border_style(Style::new().fg(app.theme.accent));
-    let max_scroll = (lines.len() as u16).saturating_sub(area.height.saturating_sub(2));
-    app.help.scroll = app.help.scroll.min(max_scroll);
-    f.render_widget(
-        Paragraph::new(lines)
-            .scroll((app.help.scroll, 0))
-            .block(block),
-        area,
-    );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    for (i, lines) in columns.into_iter().enumerate() {
+        let x = inner.x + i as u16 * (width + GAP);
+        f.render_widget(
+            Paragraph::new(lines).scroll((app.help.scroll, 0)),
+            Rect::new(x, inner.y, width, inner.height),
+        );
+    }
     app.hits.modal = Some((area, Modal::Help));
 }
 
-/// " keys        description                          config_name" with the
-/// name dimmed; fixed rows have no name (they are not remappable).
-fn help_line(keys: String, what: &str, name: &'static str, theme: &Theme) -> Line<'static> {
-    Line::from(vec![
-        Span::raw(format!(" {keys:<10} ")),
-        Span::raw(format!("{what:<39}")),
-        Span::styled(name, theme.subtle()),
-    ])
+fn column(
+    rows: impl Iterator<Item = &'static Row>,
+    app: &App,
+    width: u16,
+    key_width: usize,
+) -> Vec<Line<'static>> {
+    let name_width = ACTIONS
+        .iter()
+        .map(|(_, name)| name.len())
+        .max()
+        .unwrap_or_default();
+    let name_at = usize::from(width).saturating_sub(name_width + 1);
+    let mut lines = Vec::new();
+    for row in rows {
+        let (keys, what, name) = match *row {
+            Row::Group(title) => {
+                if !lines.is_empty() {
+                    lines.push(Line::default());
+                }
+                lines.push(app.theme.heading(format!(" {title}")));
+                continue;
+            }
+            Row::Act(action, what) => (app.keymap.action_labels(action), what, action_name(action)),
+            Row::Fixed(keys, what) => (keys.to_string(), what, ""),
+        };
+        let keys = if keys.is_empty() { "unbound" } else { &keys };
+        let mut key_field = pad_right(keys, key_width);
+        let name_cells = if name.is_empty() { 0 } else { name.len() + 2 };
+        if key_field.width() + 2 + what.width() + name_cells > usize::from(width) {
+            // Give long bindings their own line so the description and
+            // config name can still sit together beneath them.
+            for mut line in wrap_text(keys, width.saturating_sub(2), Style::new().bold()) {
+                line.spans.insert(0, Span::raw(" "));
+                lines.push(line);
+            }
+            key_field.clear();
+        }
+        let mut line = Line::from(vec![
+            Span::styled(format!(" {key_field} "), Style::new().bold()),
+            Span::raw(what),
+        ]);
+        if !name.is_empty() {
+            line.push_span(" ".repeat(name_at.saturating_sub(line.width()).max(2)));
+            line.push_span(Span::styled(name, app.theme.subtle()));
+        }
+        if line.width() <= width as usize {
+            lines.push(line);
+        } else {
+            lines.extend(wrap_text(what, width, Style::default()));
+            lines.extend(wrap_text(name, width, app.theme.subtle()));
+        }
+    }
+    lines
 }

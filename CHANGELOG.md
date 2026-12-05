@@ -5,6 +5,17 @@ the crates.io releases; from 0.7.0 on each one is also a git tag and a
 GitHub release with prebuilt binaries. The Homebrew tap, the AUR and the
 apt repository joined later, and carry every version since.
 
+## 0.45.2 - 2026-12-05
+
+- Press `?` to see all 38 actions at once in a 110×32 terminal with the
+  default bindings. The help uses two columns on wide screens and a
+  scrollable list in narrow panes. Long key bindings wrap and keep their
+  config names visible.
+- Remapped shortcuts now label the space bar and show Shift on keys such
+  as Shift+Up and Shift+F5.
+- The release lockfile uses `pin-project-lite` 0.2.19, replacing the
+  yanked 0.2.17.
+
 ## 0.45.1 - 2026-11-26
 
 - While the newest candle is still forming, the label under the price tag

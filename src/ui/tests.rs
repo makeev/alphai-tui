@@ -1992,12 +1992,32 @@ fn help_overlay_lists_every_action() {
     let mut app = fake_app();
     press(&mut app, KeyCode::Char('?'));
     assert!(app.help.open);
-    // Taller than any real terminal on purpose: this checks that every
-    // action HAS a row, not that they all fit on one screen. The overlay
-    // scrolls, and the table has been longer than 30 rows for a while.
-    let screen = render_sized(&mut app, 90, 70);
+    let screen = render_sized(&mut app, 110, 32);
+    assert!(
+        screen
+            .lines()
+            .any(|row| row.contains("Global") && row.contains("Watchlist & portfolio"))
+    );
+    // Read the last field of each half of the modal. Names such as
+    // "up" can also occur in descriptions and in the view behind it.
+    let (area, _) = app.hits.modal.unwrap();
+    let width = usize::from((area.width - 4) / 2);
+    let first = usize::from(area.x + 1);
+    let fields: Vec<String> = screen
+        .lines()
+        .skip(usize::from(area.y + 1))
+        .take(usize::from(area.height - 2))
+        .flat_map(|row| {
+            [first, first + width + 2].map(|x| row.chars().skip(x).take(width).collect())
+        })
+        .collect();
     for (_, name) in crate::keymap::ACTIONS.iter() {
-        assert!(screen.contains(name), "action {name} missing:\n{screen}");
+        assert!(
+            fields
+                .iter()
+                .any(|field| field.split_whitespace().last() == Some(*name)),
+            "action {name} missing:\n{screen}"
+        );
     }
     assert!(screen.contains("ctrl-c"), "screen:\n{screen}");
     assert!(screen.contains("[keybindings]"), "screen:\n{screen}");
@@ -2011,6 +2031,63 @@ fn help_overlay_lists_every_action() {
     assert!(screen.contains("f5"), "screen:\n{screen}");
     // q inside the overlay still quits.
     assert!(app.handle_key(KeyEvent::from(KeyCode::Char('q'))));
+}
+
+#[test]
+fn help_scrolls_to_the_last_binding_and_reflows_on_resize() {
+    let mut app = fake_app();
+    press(&mut app, KeyCode::Char('?'));
+    for (width, height) in [(80, 24), (110, 16)] {
+        let screen = render_sized(&mut app, width, height);
+        assert!(screen.contains("↑↓ scroll"), "{screen}");
+        assert!(!screen.contains("prev_preset"), "{screen}");
+        for _ in 0..6 {
+            press(&mut app, KeyCode::PageDown);
+        }
+        let bottom = render_sized(&mut app, width, height);
+        assert!(
+            bottom.contains("extended_hours") && bottom.contains("prev_preset"),
+            "{bottom}"
+        );
+        assert!(app.help.scroll > 0);
+        let wide = render_sized(&mut app, 110, 32);
+        assert_eq!(app.help.scroll, 0);
+        assert!(!wide.contains("↑↓ scroll"));
+    }
+}
+
+#[test]
+fn help_keeps_long_remaps_and_their_config_names_readable() {
+    let mut app = fake_app();
+    let mut warnings = Vec::new();
+    app.keymap = crate::keymap::Keymap::from_config(
+        [(
+            "toggle_mouse",
+            vec![
+                "ctrl-alt-f10",
+                "shift-up",
+                "space",
+                "ctrl-alt-f11",
+                "ctrl-alt-f12",
+            ],
+        )],
+        &mut warnings,
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    press(&mut app, KeyCode::Char('?'));
+    for width in [44, 80, 110] {
+        let screen = render_sized(&mut app, width, 32);
+        for label in [
+            "ctrl-alt-f10",
+            "shift-↑",
+            "space",
+            "ctrl-alt-f11",
+            "ctrl-alt-f12",
+        ] {
+            assert!(screen.contains(label), "{width}: {label} missing\n{screen}");
+        }
+        assert!(screen.contains("toggle_mouse"), "{screen}");
+    }
 }
 
 /// Split embeds the news strip, but j/k must keep driving the watchlist

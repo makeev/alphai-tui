@@ -444,7 +444,11 @@ fn combo_label(combo: &KeyCombo) -> String {
     if combo.mods.contains(KeyModifiers::ALT) {
         s.push_str("alt-");
     }
+    if combo.mods.contains(KeyModifiers::SHIFT) && combo.code != KeyCode::BackTab {
+        s.push_str("shift-");
+    }
     match combo.code {
+        KeyCode::Char(' ') => s.push_str("space"),
         KeyCode::Char(c) => s.push(c),
         KeyCode::Enter => s.push('⏎'),
         KeyCode::Up => s.push('↑'),

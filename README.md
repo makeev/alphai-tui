@@ -548,10 +548,15 @@ all rules.
 
 ### Everywhere: help, settings, themes
 
-![alphai-tui help overlay: the full key table with the config name of every action next to it, drawn over the calendar](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/help.png)
+![The two-column keyboard shortcuts, with the current keys and config name for each action](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/help.png)
 
-`?` lists every action with the keys currently bound to it and the name to
-use in the config to rebind it. `s` opens the settings, grouped into
+`?` lists every action with its current keys and its name in
+`[keybindings]`. At 110 columns the shortcuts appear in two columns. All
+38 actions fit in a 110×32 terminal with the default bindings. Narrower
+panes show a single list. Use the up and down keys, the paging keys or
+the mouse wheel to scroll.
+
+`s` opens the settings, grouped into
 prices (the source, where pre and after hours come from, the poll
 interval), API keys, news and look. Each key row says what the current
 choices use it for, and the bottom of the box explains the row under the

@@ -7,14 +7,13 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::{AgendaRow, Kind, Status, When, age};
 use crate::alphai;
 use crate::app::App;
 use crate::keymap::Action;
 use crate::market;
-use crate::ui::time_axis;
+use crate::ui::{time_axis, wrap_text};
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Counts {
@@ -153,39 +152,6 @@ fn summaries(app: &App, rows: &[AgendaRow], now: DateTime<Utc>, width: u16) -> V
     lines
 }
 
-/// Prewrap by display cells so the whole detail can be measured before
-/// allocating space. A long title or URL cannot silently hide the source
-/// or freshness, and a grapheme is never split across lines.
-pub(super) fn wrap(text: &str, width: u16, style: Style) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    let mut used = 0;
-    for word in text.split_whitespace() {
-        let word_width = Span::raw(word).width();
-        if !line.is_empty() && used + 1 + word_width > width as usize {
-            lines.push(Line::from(std::mem::take(&mut line)).style(style));
-            used = 0;
-        }
-        if !line.is_empty() {
-            line.push(' ');
-            used += 1;
-        }
-        for grapheme in word.graphemes(true) {
-            let size = Span::raw(grapheme).width();
-            if used + size > width as usize && !line.is_empty() {
-                lines.push(Line::from(std::mem::take(&mut line)).style(style));
-                used = 0;
-            }
-            line.push_str(grapheme);
-            used += size;
-        }
-    }
-    if !line.is_empty() {
-        lines.push(Line::from(line).style(style));
-    }
-    lines
-}
-
 fn details(row: &AgendaRow, app: &App, width: u16) -> Vec<Line<'static>> {
     if row.report.is_some() {
         return report_details(row, app, width, false);
@@ -271,9 +237,9 @@ fn details(row: &AgendaRow, app: &App, width: u16) -> Vec<Line<'static>> {
             )
         },
     );
-    let mut lines = wrap(&row.title, width, Style::new().fg(app.theme.accent).bold());
-    lines.extend(wrap(&facts.join(" · "), width, app.theme.subtle()));
-    lines.extend(wrap(
+    let mut lines = wrap_text(&row.title, width, Style::new().fg(app.theme.accent).bold());
+    lines.extend(wrap_text(&facts.join(" · "), width, app.theme.subtle()));
+    lines.extend(wrap_text(
         &format!("{freshness} · {source}"),
         width,
         if row.cached {
@@ -404,7 +370,7 @@ fn report_details(row: &AgendaRow, app: &App, width: u16, full: bool) -> Vec<Lin
         );
         facts
             .into_iter()
-            .flat_map(|s| wrap(&s, width, app.theme.subtle()))
+            .flat_map(|s| wrap_text(&s, width, app.theme.subtle()))
             .collect()
     } else {
         facts.truncate(5);
