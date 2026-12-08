@@ -279,6 +279,11 @@ rewrite a delayed SIP bar. Extended quotes at 0% still appear. The rail
 shows their source, timestamp and age; a new premarket retires the previous
 after-hours quote even if the first new trade has not arrived yet.
 
+Each matching price update moves the forming candle's close. The candle
+keeps the high and low it has reached. The chart fits the body and wicks
+between those extremes in half-row steps. When the entire price range fits
+in a single half-row, the candle occupies one mark.
+
 ### 5 Insider: what the people inside the company did
 
 ![alphai-tui insider view: a year of Broadcom Form 4 events on a log scale, each sale marked by why the insider sold, over weekly dollar bars split the same way, the year's discretionary and routine sales above, the filing list with the reason for each sale and the selected filing's card beside it](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/insider.png)

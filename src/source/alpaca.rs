@@ -415,30 +415,55 @@ fn timeframe(interval: Interval) -> &'static str {
 /// crypto venue is its own book for the same reason.
 fn quote_from_snapshot(symbol: &str, snap: &Snapshot, whole_market_volume: bool) -> Result<Quote> {
     let close = |bar: &Option<AlpacaBar>| bar.as_ref().and_then(|b| b.c);
+    let timestamp = |raw: &str| {
+        chrono::DateTime::parse_from_rfc3339(raw)
+            .ok()
+            .map(|t| t.timestamp())
+    };
+    let us_equity = market::is_us_equity(symbol);
     let latest = snap.latest_trade.as_ref().and_then(|t| t.p);
     let latest_ts = snap
         .latest_trade
         .as_ref()
+        .filter(|t| t.p.is_some())
         .and_then(|t| t.t.as_deref())
-        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| t.timestamp());
-    let extended_now = market::is_us_equity(symbol)
+        .and_then(timestamp);
+    let extended_now = us_equity
         && latest_ts
             .and_then(market::window_at)
             .is_some_and(|w| matches!(w.session, market::Session::Pre | market::Session::Post));
 
+    let regular_minute = || {
+        let bar = snap.minute_bar.as_ref()?;
+        let ts = timestamp(&bar.t);
+        if us_equity
+            && ts.is_some_and(|t| {
+                market::window_at(t).is_none_or(|w| w.session != market::Session::Open)
+            })
+        {
+            return None;
+        }
+        Some((bar.c?, ts))
+    };
     // Outside the regular session the daily bar is the session's own close,
     // which is exactly the headline number; the late print becomes the
     // extended one. Crypto never lands here: it has no session to be
     // outside of, so `clock_at` leaves it on the regular path.
     let regular = if extended_now {
-        close(&snap.daily_bar).or(latest)
+        close(&snap.daily_bar)
+            .map(|price| (price, None))
+            .or_else(regular_minute)
+            .or_else(|| latest.map(|price| (price, None)))
     } else {
         latest
-            .or_else(|| close(&snap.minute_bar))
-            .or_else(|| close(&snap.daily_bar))
+            .map(|price| (price, None))
+            .or_else(regular_minute)
+            .or_else(|| close(&snap.daily_bar).map(|price| (price, None)))
+            // Thin snapshots may contain only an extended-hours minute.
+            // Keep its price available without dating a regular trade or bar.
+            .or_else(|| close(&snap.minute_bar).map(|price| (price, None)))
     };
-    let Some(price) = regular else {
+    let Some((price, regular_bar)) = regular else {
         return Err(http::unknown_symbol(symbol, None));
     };
     Ok(Quote {
@@ -451,6 +476,7 @@ fn quote_from_snapshot(symbol: &str, snap: &Snapshot, whole_market_volume: bool)
         extended: extended_now.then_some(latest).flatten(),
         timing: QuoteTiming {
             regular: if extended_now { None } else { latest_ts },
+            regular_bar,
             extended: extended_now.then_some(latest_ts).flatten(),
             extended_reference: extended_now.then_some(price),
             ..Default::default()
@@ -729,6 +755,106 @@ mod tests {
         let q = quote_from_snapshot("THIN", &snap, true).unwrap();
         assert_eq!(q.price, 9.8);
         assert_eq!(q.prev_close, None);
+    }
+
+    #[test]
+    fn a_newer_minute_close_updates_the_chart_without_becoming_a_trade() {
+        let start = 1_796_657_400; // 2026-12-07 10:30 ET
+        let now = chrono::DateTime::from_timestamp(start + 300, 0).unwrap();
+        let update = |wire: &str, previous: Option<&TickerData>| {
+            let snap: Snapshot = serde_json::from_str(wire).unwrap();
+            let mut quote = quote_from_snapshot("CRWV", &snap, false).unwrap();
+            quote.timing.regular_feed = PriceFeed::Iex;
+            let mut data = TickerData {
+                quote,
+                candles: vec![Candle {
+                    ts: start,
+                    open: 100.0,
+                    high: 100.0,
+                    low: 100.0,
+                    close: 100.0,
+                    feed: PriceFeed::Iex,
+                    ..Default::default()
+                }],
+            };
+            data.update_current_bar(Interval::M15, now.timestamp(), previous);
+            data
+        };
+        let first = update(
+            r#"{"latestTrade":{"t":"2026-12-07T15:31:00Z","p":100}}"#,
+            None,
+        );
+        let minute = update(
+            r#"{"latestTrade":{"t":"2026-12-07T15:34:30Z"},
+                               "minuteBar":{"t":"2026-12-07T15:33:00Z","c":102}}"#,
+            Some(&first),
+        );
+        let stale_trade = update(
+            r#"{"latestTrade":{"t":"2026-12-07T15:32:45Z","p":99}}"#,
+            Some(&minute),
+        );
+        for data in [&minute, &stale_trade] {
+            assert_eq!((data.quote.price, data.candles[0].close), (102.0, 102.0));
+            assert_eq!(data.quote.timing.regular, None);
+            assert_eq!(data.quote.timing.regular_bar, Some(start + 180));
+            assert!(crate::alerts::quote_sample(&data.quote, now).is_none());
+        }
+        let new_trade = update(
+            r#"{"latestTrade":{"t":"2026-12-07T15:34:00Z","p":103}}"#,
+            Some(&stale_trade),
+        );
+        let same_minute = update(
+            r#"{"minuteBar":{"t":"2026-12-07T15:34:00Z","c":101}}"#,
+            Some(&new_trade),
+        );
+        for data in [&new_trade, &same_minute] {
+            assert_eq!((data.quote.price, data.candles[0].close), (103.0, 103.0));
+            assert_eq!(data.quote.timing.regular, Some(start + 240));
+            assert_eq!(data.quote.timing.regular_bar, None);
+        }
+    }
+
+    #[test]
+    fn a_minute_fallback_uses_its_own_session_and_requires_its_own_price() {
+        let minute: Snapshot = serde_json::from_str(
+            r#"{
+            "latestTrade":{"t":"2026-12-07T15:33:00Z"},
+            "minuteBar":{"t":"2026-12-07T13:00:00Z","c":102},
+            "dailyBar":{"c":100}
+        }"#,
+        )
+        .unwrap();
+        let stock = quote_from_snapshot("CRWV", &minute, false).unwrap();
+        assert_eq!(
+            (stock.price, stock.timing.regular, stock.timing.regular_bar),
+            (100.0, None, None)
+        );
+        let crypto = quote_from_snapshot("BTC-USD", &minute, false).unwrap();
+        assert_eq!((crypto.price, crypto.timing.regular), (102.0, None));
+        assert_eq!(crypto.timing.regular_bar, Some(1_796_648_400));
+        let only_after_hours: Snapshot = serde_json::from_str(
+            r#"{
+            "minuteBar":{"t":"2026-12-07T22:05:00Z","c":104}
+        }"#,
+        )
+        .unwrap();
+        let lean = quote_from_snapshot("CRWV", &only_after_hours, false).unwrap();
+        assert_eq!(
+            (lean.price, lean.timing.regular, lean.timing.regular_bar),
+            (104.0, None, None)
+        );
+        let no_price: Snapshot = serde_json::from_str(
+            r#"{
+            "latestTrade":{"t":"2026-12-07T22:00:00Z"},
+            "minuteBar":{"t":"2026-12-07T15:33:00Z"},
+            "dailyBar":{"c":100}
+        }"#,
+        )
+        .unwrap();
+        let daily = quote_from_snapshot("CRWV", &no_price, false).unwrap();
+        assert_eq!(daily.price, 100.0);
+        assert_eq!(daily.timing.regular_bar, None);
+        assert_eq!((daily.timing.regular, daily.timing.extended), (None, None));
     }
 
     #[test]

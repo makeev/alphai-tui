@@ -206,6 +206,10 @@ impl PriceFeed {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct QuoteTiming {
     pub regular: Option<i64>,
+    /// Start of the minute supplying a fallback regular close. This is a
+    /// lower bound for comparing chart prices, never a trade timestamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regular_bar: Option<i64>,
     pub regular_feed: PriceFeed,
     /// Provider timestamp; the bar start when only an OHLC close is known.
     pub extended: Option<i64>,
@@ -243,6 +247,22 @@ pub struct Quote {
 }
 
 impl Quote {
+    fn candle_sample(&self, extended: bool) -> (Option<i64>, Option<f64>, PriceFeed) {
+        if extended {
+            (
+                self.timing.extended,
+                self.extended,
+                self.timing.extended_feed,
+            )
+        } else {
+            (
+                self.timing.regular.or(self.timing.regular_bar),
+                Some(self.price),
+                self.timing.regular_feed,
+            )
+        }
+    }
+
     pub fn change(&self) -> Option<f64> {
         self.prev_close.map(|pc| self.price - pc)
     }
@@ -318,6 +338,40 @@ pub struct Candle {
     pub feed: PriceFeed,
 }
 
+impl Candle {
+    fn apply_price(&mut self, price: f64) {
+        self.close = price;
+        self.high = self.high.max(price);
+        self.low = self.low.min(price);
+    }
+
+    /// The bar's trading bounds and whether it takes extended-hours prints.
+    /// US daily bars can be stamped at midnight or at the opening bell.
+    /// Elsewhere the provider's bar start anchors the requested interval.
+    fn trading_bounds(
+        &self,
+        symbol: &str,
+        interval: Interval,
+    ) -> Option<(std::ops::Range<i64>, bool)> {
+        use crate::market::{self, Session};
+        let end = self.ts.saturating_add(interval.secs());
+        if !market::is_us_equity(symbol) {
+            return Some((self.ts..end, false));
+        }
+        if interval == Interval::D1 {
+            let open = market::windows(market::et_date(self.ts)?)
+                .into_iter()
+                .find(|w| w.session == Session::Open)?;
+            return Some((open.start..open.end, false));
+        }
+        let session = market::window_at(self.ts)?;
+        Some((
+            self.ts..end.min(session.end),
+            session.session != Session::Open,
+        ))
+    }
+}
+
 /// Everything the UI knows about one ticker: latest quote + recent candles.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TickerData {
@@ -326,43 +380,77 @@ pub struct TickerData {
 }
 
 impl TickerData {
-    /// Only a timestamped trade from the bar's own feed and interval may
-    /// update it. A regular close must never overwrite a PRE/AH bar, or a
-    /// current IEX quote rewrite a delayed consolidated bar.
-    pub fn update_current_bar(&mut self, interval: Interval) {
+    /// Reconcile a forming bar with its last observed range and newest
+    /// compatible trade or minute close. After the interval ends on its feed,
+    /// the provider's history takes over, including end-of-session corrections.
+    /// The caller supplies previous data only for the same source and interval.
+    pub fn update_current_bar(&mut self, interval: Interval, now: i64, previous: Option<&Self>) {
         let Some(bar) = self.candles.last_mut() else {
             return;
         };
-        let q = &self.quote;
-        let extended = crate::market::window_at(bar.ts)
-            .is_some_and(|w| w.session != crate::market::Session::Open)
-            && crate::market::is_us_equity(&q.symbol)
-            && interval != Interval::D1;
-        let (price, ts, feed) = if extended {
-            (q.extended, q.timing.extended, q.timing.extended_feed)
-        } else {
-            (Some(q.price), q.timing.regular, q.timing.regular_feed)
-        };
-        let (Some(price), Some(ts)) = (price, ts) else {
-            return;
-        };
-        if feed == PriceFeed::Unknown || feed != bar.feed || !price.is_finite() {
+        if matches!(bar.feed, PriceFeed::Unknown | PriceFeed::Finnhub) {
             return;
         }
-        let same_bar = if interval == Interval::D1 {
-            crate::market::et_date(ts) == crate::market::et_date(bar.ts)
-                && crate::market::window_at(ts)
-                    .is_some_and(|w| w.session == crate::market::Session::Open)
-        } else {
-            ts >= bar.ts
-                && ts < bar.ts + interval.secs()
-                && (!crate::market::is_us_equity(&q.symbol)
-                    || crate::market::window_at(ts) == crate::market::window_at(bar.ts))
+        let Some((bounds, extended)) = bar.trading_bounds(&self.quote.symbol, interval) else {
+            return;
         };
-        if same_bar {
-            bar.close = price;
-            bar.high = bar.high.max(price);
-            bar.low = bar.low.min(price);
+        let feed_now = if bar.feed == PriceFeed::DelayedSip {
+            now.saturating_sub(15 * 60)
+        } else {
+            now
+        };
+        if !bounds.contains(&feed_now) {
+            return;
+        }
+
+        let bar_feed = bar.feed;
+        let eligible = |(ts, price, feed): (Option<i64>, Option<f64>, PriceFeed)| {
+            let (ts, price) = ts.zip(price)?;
+            (feed == bar_feed && bounds.contains(&ts) && ts <= feed_now && price.is_finite())
+                .then_some((ts, price))
+        };
+        let incoming = self.quote.candle_sample(extended);
+        let (incoming_ts, _, incoming_feed) = incoming;
+        let current = eligible(incoming);
+        if let Some((_, price)) = current {
+            bar.apply_price(price);
+        }
+        if let Some(previous) = previous
+            && previous.quote.symbol == self.quote.symbol
+            && let Some(old) = previous.candles.last()
+            && old.ts == bar.ts
+            && old.feed == bar.feed
+        {
+            bar.high = bar.high.max(old.high);
+            bar.low = bar.low.min(old.low);
+            // A minute's opening timestamp alone cannot place its close
+            // after a known trade in that same second.
+            let prefer_trade_on_tie = !extended
+                && self.quote.timing.regular.is_none()
+                && previous.quote.timing.regular.is_some();
+            let precedes =
+                |new_ts, old_ts| new_ts < old_ts || (new_ts == old_ts && prefer_trade_on_tie);
+            if let Some((ts, price)) = eligible(previous.quote.candle_sample(extended))
+                && current.is_none_or(|(new_ts, _)| precedes(new_ts, ts))
+            {
+                bar.apply_price(price);
+                // Retain the origin of the newer price for the following
+                // poll. A minute's start must never turn into a trade time.
+                if incoming_feed == bar.feed
+                    && incoming_ts.is_none_or(|new_ts| precedes(new_ts, ts))
+                {
+                    if extended {
+                        self.quote.extended = Some(price);
+                        self.quote.timing.extended = Some(ts);
+                        self.quote.timing.extended_reference =
+                            Some(previous.quote.extended_reference());
+                    } else {
+                        self.quote.price = price;
+                        self.quote.timing.regular = previous.quote.timing.regular;
+                        self.quote.timing.regular_bar = previous.quote.timing.regular_bar;
+                    }
+                }
+            }
         }
     }
 }
@@ -467,45 +555,176 @@ mod tests {
     #[test]
     fn only_same_feed_and_same_interval_trades_update_a_bar() {
         let ts = instant("2026-09-14T08:00:00Z").timestamp();
-        let mut data = TickerData {
+        let mut data = snapshot(
+            "AAPL",
+            PriceFeed::DelayedSip,
+            ts,
+            Some(ts - 3 * 86400),
+            110.0,
+        );
+        data.quote.timing.regular_feed = PriceFeed::Iex;
+        data.quote.extended = Some(102.0);
+        data.quote.timing.extended = Some(ts + 30);
+        data.quote.timing.extended_feed = PriceFeed::Iex;
+        let mut other_feed = data.clone();
+        other_feed.candles[0] = Candle {
+            feed: PriceFeed::Iex,
+            high: 120.0,
+            low: 80.0,
+            ..data.candles[0]
+        };
+        let now = ts + 15 * 60 + 30;
+        data.update_current_bar(Interval::M5, now, Some(&other_feed));
+        assert_eq!(data.candles[0].close, 100.5, "IEX must not rewrite SIP");
+        data.quote.timing.extended_feed = PriceFeed::DelayedSip;
+        data.update_current_bar(Interval::M5, now, Some(&other_feed));
+        assert_eq!(
+            data.candles[0].close, 102.0,
+            "the PRE trade updates PRE, not the regular close"
+        );
+        assert_eq!((data.candles[0].high, data.candles[0].low), (102.0, 99.0));
+        let mut late = data.clone();
+        late.quote.price = 111.0;
+        late.quote.extended = Some(96.0);
+        late.quote.timing.extended = Some(ts + 15);
+        late.update_current_bar(Interval::M5, now, Some(&data));
+        assert_eq!((late.candles[0].low, late.candles[0].close), (96.0, 102.0));
+        assert_eq!(
+            (late.quote.price, late.quote.extended),
+            (111.0, Some(102.0))
+        );
+        data.quote.extended = Some(105.0);
+        data.quote.timing.extended = Some(ts + 301);
+        data.update_current_bar(Interval::M5, now, None);
+        assert_eq!(
+            data.candles[0].close, 102.0,
+            "a newer bucket must not revise the old one"
+        );
+    }
+
+    fn snapshot(
+        symbol: &str,
+        feed: PriceFeed,
+        start: i64,
+        trade: Option<i64>,
+        price: f64,
+    ) -> TickerData {
+        TickerData {
             quote: Quote {
-                symbol: "AAPL".into(),
-                price: 110.0,
-                extended: Some(102.0),
+                symbol: symbol.into(),
+                price,
                 timing: QuoteTiming {
-                    regular: Some(ts - 3 * 86400),
-                    extended: Some(ts + 30),
-                    regular_feed: PriceFeed::Iex,
-                    extended_feed: PriceFeed::Iex,
+                    regular: trade,
+                    regular_feed: feed,
                     ..Default::default()
                 },
                 ..Default::default()
             },
             candles: vec![Candle {
-                ts,
+                ts: start,
                 open: 100.0,
                 high: 101.0,
                 low: 99.0,
                 close: 100.5,
-                feed: PriceFeed::DelayedSip,
-                volume: Some(100.0),
+                volume: Some(50.0),
+                feed,
             }],
-        };
-        data.update_current_bar(Interval::M5);
-        assert_eq!(data.candles[0].close, 100.5, "IEX must not rewrite SIP");
-        data.quote.timing.extended_feed = PriceFeed::DelayedSip;
-        data.update_current_bar(Interval::M5);
+        }
+    }
+
+    #[test]
+    fn partial_and_older_quotes_keep_the_forming_range_and_latest_confirmed_trade() {
+        let start = instant("2026-12-07T15:30:00Z").timestamp();
+        let mut current = snapshot("CRWV", PriceFeed::Iex, start, Some(start + 10), 104.0);
+        current.update_current_bar(Interval::M15, start + 10, None);
+        for (elapsed, trade, price, expected) in [
+            (20, Some(20), 98.0, (20, 98.0)),
+            (30, Some(30), 102.0, (30, 102.0)),
+            (40, None, 100.5, (30, 102.0)),
+            (50, Some(25), 100.0, (30, 102.0)),
+            (55, Some(28), 99.5, (30, 102.0)),
+            (60, Some(60), 103.0, (60, 103.0)),
+        ] {
+            let mut next = snapshot(
+                "CRWV",
+                PriceFeed::Iex,
+                start,
+                trade.map(|t| start + t),
+                price,
+            );
+            next.candles[0].volume = None;
+            next.update_current_bar(Interval::M15, start + elapsed, Some(&current));
+            let bar = &next.candles[0];
+            assert_eq!((bar.high, bar.low, bar.close), (104.0, 98.0, expected.1));
+            assert_eq!(next.quote.price, expected.1);
+            assert_eq!(next.quote.timing.regular, Some(start + expected.0));
+            assert!(bar.volume.is_none());
+            current = next;
+        }
+        let mut foreign = snapshot("CRWV", PriceFeed::Iex, start, Some(start + 65), 80.0);
+        foreign.quote.timing.regular_feed = PriceFeed::Sip;
+        foreign.update_current_bar(Interval::M15, start + 65, Some(&current));
         assert_eq!(
-            data.candles[0].close, 102.0,
-            "the PRE trade updates PRE, not the regular close"
+            (foreign.candles[0].low, foreign.candles[0].close),
+            (98.0, 103.0)
         );
-        data.quote.extended = Some(105.0);
-        data.quote.timing.extended = Some(ts + 301);
-        data.update_current_bar(Interval::M5);
+        assert_eq!(foreign.quote.price, 80.0);
+        let mut next_bar = snapshot(
+            "CRWV",
+            PriceFeed::Iex,
+            start + 900,
+            Some(start + 901),
+            100.0,
+        );
+        next_bar.update_current_bar(Interval::M15, start + 902, Some(&current));
         assert_eq!(
-            data.candles[0].close, 102.0,
-            "a newer bucket must not revise the old one"
+            (next_bar.candles[0].high, next_bar.candles[0].low),
+            (101.0, 99.0)
         );
+    }
+
+    #[test]
+    fn a_closed_us_bar_accepts_corrected_history_on_its_feeds_clock() {
+        // The Friday after Thanksgiving closes at 13:00 ET. Alpaca's daily
+        // bar starts at midnight ET; Tiingo stamps daily bars at the open.
+        let end = instant("2026-11-27T18:00:00Z").timestamp();
+        for (interval, start) in [
+            (Interval::M15, end - 900),
+            (Interval::M60, end - 1800),
+            (Interval::D1, instant("2026-11-27T05:00:00Z").timestamp()),
+            (Interval::D1, instant("2026-11-27T14:30:00Z").timestamp()),
+        ] {
+            for (feed, delay) in [(PriceFeed::Iex, 0), (PriceFeed::DelayedSip, 900)] {
+                let mut live = snapshot("CRWV", feed, start, Some(end - 2), 104.0);
+                live.update_current_bar(interval, end - 1 + delay, None);
+                assert_eq!(
+                    (live.candles[0].high, live.candles[0].close),
+                    (104.0, 104.0)
+                );
+                let mut final_bar = snapshot("CRWV", feed, start, Some(end - 2), 104.0);
+                final_bar.update_current_bar(interval, end + delay, Some(&live));
+                assert_eq!(
+                    (final_bar.candles[0].high, final_bar.candles[0].close),
+                    (101.0, 100.5)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn non_us_daily_bars_use_the_providers_interval() {
+        for (symbol, feed, stamp, elapsed) in [
+            ("BTC-USD", PriceFeed::Crypto, "2026-09-12T00:00:00Z", 86_399),
+            ("VOD.L", PriceFeed::Yahoo, "2026-09-14T07:00:00Z", 3600),
+        ] {
+            let start = instant(stamp).timestamp();
+            let mut live = snapshot(symbol, feed, start, Some(start + elapsed), 104.0);
+            live.update_current_bar(Interval::D1, start + elapsed, None);
+            assert_eq!(live.candles[0].close, 104.0);
+            let mut closed = snapshot(symbol, feed, start, Some(start + elapsed), 104.0);
+            closed.update_current_bar(Interval::D1, start + 86_400, Some(&live));
+            assert_eq!(closed.candles[0].close, 100.5);
+        }
     }
 
     /// Short enough for the price gutter at every magnitude a share count

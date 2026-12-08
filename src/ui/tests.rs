@@ -303,10 +303,9 @@ fn short_premarket_charts_use_the_plot_width_at_every_interval() {
                     (1..21).any(|y| {
                         let cell = &buffer[(x, y)];
                         let glyph = cell.symbol().chars().next().unwrap_or(' ');
-                        matches!(
-                            glyph,
-                            '█' | '▀' | '▄' | '│' | '╷' | '╵' | '\u{2801}'..='\u{28ff}'
-                        ) && [app.theme.up, app.theme.down, app.theme.flat].contains(&cell.fg)
+                        (candle_body_glyph(glyph)
+                            || matches!(glyph, '│' | '╷' | '╵' | '\u{2801}'..='\u{28ff}'))
+                            && [app.theme.up, app.theme.down, app.theme.flat].contains(&cell.fg)
                     })
                 })
                 .unwrap();
@@ -323,11 +322,12 @@ fn press(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::from(code));
 }
 
-/// A cell only candlesticks produce: the upper half block is not part of the
-/// table sparkline glyph ramp, and the line chart is pure Braille.
+fn candle_body_glyph(ch: char) -> bool {
+    matches!(ch, '█' | '▀' | '▄' | '▙' | '▛')
+}
+
 fn has_candles(screen: &str) -> bool {
-    let body = panels(screen);
-    body.contains('▀') || body.contains('▄') || body.contains('█')
+    panels(screen).chars().any(candle_body_glyph)
 }
 
 /// The screen from the first framed panel down, dropping the header and the
@@ -778,7 +778,7 @@ fn right_margin_frees_columns_and_hosts_the_price_tag() {
             .flat_map(|l| {
                 l.chars()
                     .enumerate()
-                    .filter(|(_, c)| matches!(c, '█' | '▀' | '▄'))
+                    .filter(|(_, c)| candle_body_glyph(*c))
                     .map(|(i, _)| i)
             })
             .max()
@@ -854,57 +854,102 @@ fn price_flash_tracks_update_direction() {
 /// source's bar series to catch up.
 #[test]
 fn live_quote_updates_the_last_candle() {
-    let mut app = empty_app(vec!["AAPL".into()]);
+    use crate::domain::{PriceFeed, QuoteTiming};
+    // CRWV, 7 Dec 2026, 10:30 ET. Earlier fixture bars reproduce the
+    // 42.12..55.51 scale and the one-column candles of the 30-row plot.
+    let start = 1_796_657_400;
+    let mut app = empty_app(vec!["CRWV".into()]);
+    app.view_idx = ui::view_index(ui::ViewId::Chart);
+    app.interval = Interval::M15;
+    app.sessions = Sessions::Extended;
+    app.show_rail = false;
+    app.show_rsi = false;
     let source = current_source(&app);
-    let data = |price: f64| SourceEvent::Data {
-        params: None,
-        source: source.clone(),
-        symbol: "AAPL".into(),
-        data: TickerData {
-            quote: Quote {
-                timing: crate::domain::QuoteTiming {
-                    regular: Some(1_783_698_320),
-                    regular_feed: crate::domain::PriceFeed::Iex,
-                    ..Default::default()
+    let history: Vec<_> = (1..=25)
+        .rev()
+        .map(|i| Candle {
+            feed: PriceFeed::Iex,
+            ts: start - i * 900,
+            open: 50.0,
+            high: 54.90,
+            low: 42.73,
+            close: 46.0,
+            volume: None,
+        })
+        .collect();
+    let update = |app: &mut App, price: f64, elapsed: i64| {
+        app.frozen_now = chrono::DateTime::from_timestamp(start + elapsed, 0);
+        let mut candles = history.clone();
+        candles.push(Candle {
+            feed: PriceFeed::Iex,
+            ts: start,
+            open: 45.945,
+            high: 46.42,
+            low: 45.71,
+            close: 46.20,
+            volume: None,
+        });
+        app.apply(SourceEvent::Data {
+            params: None,
+            source: source.clone(),
+            symbol: "CRWV".into(),
+            data: TickerData {
+                quote: Quote {
+                    timing: QuoteTiming {
+                        regular: Some(start + elapsed),
+                        regular_feed: PriceFeed::Iex,
+                        ..Default::default()
+                    },
+                    ..plain_quote("CRWV", price, Some(47.89), None)
                 },
-                ..plain_quote("AAPL", price, Some(100.0), None)
+                candles,
             },
-            candles: vec![
-                Candle {
-                    feed: crate::domain::PriceFeed::Iex,
-                    ts: 1_783_697_700,
-                    open: 99.0,
-                    high: 100.0,
-                    low: 98.0,
-                    close: 99.5,
-                    volume: None,
-                },
-                Candle {
-                    feed: crate::domain::PriceFeed::Iex,
-                    ts: 1_783_698_300,
-                    open: 100.0,
-                    high: 101.0,
-                    low: 99.5,
-                    close: 100.5,
-                    volume: None,
-                },
-            ],
-        },
+        });
     };
     // Price below the stale bar close: close follows, low extends down.
-    app.apply(data(99.0));
-    let last = *app.data["AAPL"].candles.last().unwrap();
-    assert_eq!(last.close, 99.0);
-    assert_eq!(last.low, 99.0);
-    assert_eq!(last.high, 101.0);
+    update(&mut app, 45.70, 24);
+    let last = app.data["CRWV"].candles.last().unwrap();
+    assert_eq!((last.close, last.low, last.high), (45.70, 45.70, 46.42));
     // Price above the bar high: close follows, high extends up.
-    app.apply(data(101.5));
-    let last = *app.data["AAPL"].candles.last().unwrap();
-    assert_eq!(last.close, 101.5);
-    assert_eq!(last.high, 101.5);
-    assert_eq!(last.low, 99.5);
+    update(&mut app, 46.515, 445);
+    let last = app.data["CRWV"].candles.last().unwrap();
+    assert_eq!((last.close, last.low, last.high), (46.515, 45.70, 46.515));
+    let screen = render_sized(&mut app, 200, 37);
+    assert!(screen.contains("███⎺"), "{screen}");
+    let screen = render_sized(&mut app, 100, 37);
+    let peak_row = screen.lines().position(|row| row.contains("█⎺⎺")).unwrap();
+    // History still has neither extreme when the next trade pulls back.
+    // Even the first half-cent pullback must leave the peak in place.
+    for (price, elapsed) in [(46.51, 446), (46.44, 490)] {
+        update(&mut app, price, elapsed);
+        let screen = render_sized(&mut app, 100, 37);
+        let rows: Vec<_> = screen.lines().collect();
+        assert!(
+            rows[peak_row].contains("▙─") && rows[peak_row].contains(&format!("{price:.2}")),
+            "{screen}"
+        );
+        assert!(rows[peak_row + 1].contains('▛'), "{screen}");
+    }
+    let last = app.data["CRWV"].candles.last().unwrap();
+    assert_eq!(
+        (last.open, last.high, last.low, last.close),
+        (45.945, 46.515, 45.70, 46.44)
+    );
+    let screen = render_sized(&mut app, 200, 37);
+    assert!(
+        screen
+            .lines()
+            .any(|l| l.contains("▄▙▄─") && l.contains("46.44")),
+        "{screen}"
+    );
+    assert!(screen.contains("▀▛▀"), "{screen}");
     // Earlier bars stay untouched.
-    assert_eq!(app.data["AAPL"].candles[0].close, 99.5);
+    assert_eq!(app.data["CRWV"].candles[0].close, 46.0);
+    // Another interval can start at the very same timestamp.
+    app.interval = Interval::M30;
+    update(&mut app, 46.40, 510);
+    let last = app.data["CRWV"].candles.last().unwrap();
+    assert_eq!((last.high, last.low), (46.42, 45.71));
 }
 
 #[test]
@@ -1302,13 +1347,13 @@ fn volume_bars_share_the_candle_columns() {
         .iter()
         .position(|l| l.contains("RSI("))
         .expect("rsi panel");
-    // Candle bodies are half blocks; volume bars end in any eighth.
+    // Include candle bodies with adjoining wicks and volume's eighth blocks.
     let max_body_x = |rows: &[&str]| {
         rows.iter()
             .flat_map(|l| {
                 l.chars()
                     .enumerate()
-                    .filter(|(_, c)| matches!(c, '▀' | '▁'..='█'))
+                    .filter(|(_, c)| candle_body_glyph(*c) || matches!(c, '▁'..='█'))
                     .map(|(i, _)| i)
             })
             .max()
@@ -1871,7 +1916,7 @@ fn split_view_combines_table_chart_and_news() {
     let screen = render(&mut app);
     assert!(screen.contains("Watchlist"), "screen:\n{screen}");
     assert!(
-        screen.contains('▀'),
+        screen.contains(['▀', '▙', '▛']),
         "no candle chart in split view:\n{screen}"
     );
     assert!(screen.contains("News  f  AAPL"), "screen:\n{screen}");

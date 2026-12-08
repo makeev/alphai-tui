@@ -636,10 +636,9 @@ impl CandleGeom {
 }
 
 /// Hand-rolled candlestick renderer writing straight into the buffer at
-/// half-block resolution: two subrows per terminal row, body `█ ▀ ▄`, wick
-/// `│ ╵ ╷`. ratatui's Chart widget has no candle graph type. Returns the
-/// column layout for the volume panel, or None when the area was too small
-/// to plot anything.
+/// half-block resolution: two subrows per terminal row, with a thin stroke
+/// where a wick meets the body. Returns the column layout for the volume
+/// panel, or None when the area is too small to plot anything.
 #[allow(clippy::too_many_arguments)]
 fn render_price_candles(
     f: &mut Frame,
@@ -822,27 +821,36 @@ fn render_price_candles(
         app.chart.time_grid,
     );
 
-    // Previous-close reference first; candles draw over it.
-    if let Some(pc) = reference {
-        let row = (scale(pc, y_lo, y_hi, plot.height as usize * 2) / 2) as u16;
-        for x in (plot.x..plot.x + plot.width).step_by(2) {
-            if let Some(cell) = buf.cell_mut((x, plot.y + row)) {
-                cell.set_char('╌').set_fg(app.theme.ref_line);
-            }
-        }
-    }
+    let project_candle = |c: &Candle| CandleRows::new(c, y_lo, y_hi, plot.height);
+    let last = &display[n - 1];
+    let last_rows = (app.chart_style == ChartStyle::Candles).then(|| project_candle(last));
+    let price_line = |price| {
+        let (offset, line) = if let Some(rows) = last_rows {
+            let edge = rows.level_edge(last, price, candle_edge(price, y_lo, y_hi, plot.height));
+            candle_price_line(edge, plot.height)
+        } else {
+            (
+                scale(price, y_lo, y_hi, usize::from(plot.height)) as u16,
+                '─',
+            )
+        };
+        (plot.y + offset, line)
+    };
 
-    // A level is context, not part of the scale: out-of-range rules keep
-    // their exact label above the plot without flattening the candles.
-    if let Some(rule) = app.alerts.get(symbol)
-        && (y_lo..=y_hi).contains(&rule.level.price)
-    {
-        let row =
-            plot.y + (scale(rule.level.price, y_lo, y_hi, plot.height as usize * 2) / 2) as u16;
+    // Both guides share the price marker's scale and sit behind the candles.
+    // An out-of-range alert still has its exact label above the plot.
+    let previous_close = reference.map(|p| (p, Style::new().fg(app.theme.ref_line)));
+    let alert = app
+        .alerts
+        .get(symbol)
+        .filter(|rule| (y_lo..=y_hi).contains(&rule.level.price))
+        .map(|rule| (rule.level.price, super::alerts::style(app, rule)));
+    for (price, style) in [previous_close, alert].into_iter().flatten() {
+        let (row, line) = price_line(price);
+        let dash = if line == '─' { '╌' } else { line };
         for x in (plot.x..plot.right()).step_by(2) {
             if let Some(cell) = buf.cell_mut((x, row)) {
-                cell.set_char('╌')
-                    .set_style(super::alerts::style(app, rule));
+                cell.set_char(dash).set_style(style);
             }
         }
     }
@@ -869,7 +877,7 @@ fn render_price_candles(
             let color = candle_color(c, prev_close, &app.theme);
             let body_x = xs[i];
             let wick_x = body_x + body_w / 2;
-            for (row, ch) in candle_column(c, y_lo, y_hi, plot.height) {
+            for (row, ch) in project_candle(c).column() {
                 for x in body_x..body_x + body_w {
                     // Wick glyphs only in the center column; the rest of the body
                     // width shows body halves alone.
@@ -925,8 +933,19 @@ fn render_price_candles(
     // above its high, so the move and its reason share a column. Drawn
     // after the averages, which a mark may safely overwrite.
     for mark in &marks {
-        let x = xs[mark.col] + body_w / 2;
-        let top = (scale(display[mark.col].high, y_lo, y_hi, plot.height as usize * 2) / 2) as u16;
+        let mut x = xs[mark.col] + body_w / 2;
+        let c = &display[mark.col];
+        let top = if app.chart_style == ChartStyle::Candles {
+            let top = (project_candle(c).high / 2) as u16;
+            if top == 0 {
+                // Every body has a free column to its left. For the first
+                // one this is the spacer after the price-axis label.
+                x = xs[mark.col] - 1;
+            }
+            top
+        } else {
+            scale(c.high, y_lo, y_hi, usize::from(plot.height)) as u16
+        };
         let (ch, mut style) = news_marks::glyph(mark.article, symbol, &app.theme);
         if mark.focused {
             style = style
@@ -947,7 +966,7 @@ fn render_price_candles(
     // ending in the price tag, inverted in the tick's color while the
     // update pulse is active. With the margin off the title pulse remains.
     if margin > 0 {
-        let row = plot.y + (scale(marker_price, y_lo, y_hi, plot.height as usize * 2) / 2) as u16;
+        let (row, line) = price_line(marker_price);
         let color = if draw_extended && extended_price.is_some() {
             move_color(Some(marker_price - q.extended_reference()), &app.theme)
         } else {
@@ -955,7 +974,7 @@ fn render_price_candles(
         };
         for x in plot.x + usable..plot.x + plot.width {
             if let Some(cell) = buf.cell_mut((x, row)) {
-                cell.set_char('─').set_fg(color);
+                cell.set_char(line).set_fg(color);
             }
         }
         let tag = fmt_price(marker_price);
@@ -1178,7 +1197,7 @@ impl BrailleOverlay {
                 let Some(cell) = buf.cell_mut((plot.x + cx, plot.y + cy)) else {
                     continue;
                 };
-                if matches!(cell.symbol(), "█" | "▀" | "▄") {
+                if matches!(cell.symbol(), "█" | "▀" | "▄" | "▙" | "▛") {
                     continue;
                 }
                 let ch = char::from_u32(0x2800 + mask as u32).unwrap_or('·');
@@ -1195,45 +1214,131 @@ enum Half {
     Empty,
 }
 
-/// The glyphs of one candle's wick column, as (row offset, char) pairs.
-/// Each terminal row covers subrows 2r and 2r+1; the body spans
-/// [scale(max(o,c)), scale(min(o,c))] inclusive, so a doji still occupies
-/// one subrow and every candle stays visible.
-fn candle_column(c: &Candle, y_lo: f64, y_hi: f64, rows: u16) -> Vec<(u16, char)> {
-    let sub_rows = rows as usize * 2;
-    let body_top = scale(c.open.max(c.close), y_lo, y_hi, sub_rows);
-    let body_bot = scale(c.open.min(c.close), y_lo, y_hi, sub_rows);
-    let wick_top = scale(c.high, y_lo, y_hi, sub_rows);
-    let wick_bot = scale(c.low, y_lo, y_hi, sub_rows);
-    let half = |sub: usize| {
-        if (body_top..=body_bot).contains(&sub) {
-            Half::Body
-        } else if (wick_top..=wick_bot).contains(&sub) {
-            Half::Wick
+/// Prices mark the edges of a candle's body. Round to the nearest half-cell
+/// boundary, including the bottom edge of the plot.
+fn candle_edge(price: f64, y_lo: f64, y_hi: f64, rows: u16) -> usize {
+    let halves = usize::from(rows) * 2;
+    (((y_hi - price) / (y_hi - y_lo) * halves as f64).round() as usize).min(halves)
+}
+
+fn candle_price_line(edge: usize, rows: u16) -> (u16, char) {
+    if edge == usize::from(rows) * 2 {
+        return (rows - 1, '⎽');
+    }
+    (
+        (edge / 2) as u16,
+        if edge.is_multiple_of(2) { '⎺' } else { '─' },
+    )
+}
+
+/// Half-cell boundaries, measured down from the top of the price plot.
+#[derive(Clone, Copy, Debug)]
+struct CandleRows {
+    high: usize,
+    open: usize,
+    close: usize,
+    low: usize,
+}
+
+impl CandleRows {
+    fn new(c: &Candle, y_lo: f64, y_hi: f64, rows: u16) -> Self {
+        let edge = |price| candle_edge(price, y_lo, y_hi, rows);
+        let body_high = c.open.max(c.close);
+        let body_low = c.open.min(c.close);
+        let high_price = c.high.max(body_high);
+        let low_price = c.low.min(body_low);
+        // Include the half-cell containing each extreme. Each end stays
+        // put until its own price (or the axis scale) changes.
+        let halves = usize::from(rows) * 2;
+        let high = scale(high_price, y_lo, y_hi, halves);
+        let low = scale(low_price, y_lo, y_hi, halves) + 1;
+
+        // Fit real wicks inside the traded range. The body needs one
+        // half-cell. If only one wick also fits, keep the longer one.
+        let upper = high_price - body_high;
+        let lower = body_low - low_price;
+        let (upper_wick, lower_wick) = match low - high - 1 {
+            0 => (false, false),
+            1 if upper >= lower => (upper > 0.0, false),
+            1 => (false, lower > 0.0),
+            _ => (upper > 0.0, lower > 0.0),
+        };
+        let top = high + usize::from(upper_wick);
+        let bottom = low - usize::from(lower_wick);
+        let body_top = if upper == 0.0 { high } else { edge(body_high) };
+        let body_end = if lower == 0.0 { low } else { edge(body_low) };
+        let (open, close) = if c.close < c.open {
+            let close = body_end.clamp(top + 1, bottom);
+            (body_top.clamp(top, close - 1), close)
         } else {
-            Half::Empty
+            let close = body_top.clamp(top, bottom - 1);
+            (body_end.clamp(close + 1, bottom), close)
+        };
+        Self {
+            high,
+            open,
+            close,
+            low,
         }
-    };
-    (0..rows)
-        .filter_map(|row| {
-            let ch = match (half(row as usize * 2), half(row as usize * 2 + 1)) {
+    }
+
+    fn column(self) -> impl Iterator<Item = (u16, char)> {
+        let body = self.open.min(self.close)..self.open.max(self.close);
+        let half = move |sub| {
+            if body.contains(&sub) {
+                Half::Body
+            } else if (self.high..self.low).contains(&sub) {
+                Half::Wick
+            } else {
+                Half::Empty
+            }
+        };
+        (self.high / 2..self.low.div_ceil(2)).filter_map(move |row| {
+            let ch = match (half(row * 2), half(row * 2 + 1)) {
                 (Half::Body, Half::Body) => '█',
-                (Half::Body, _) => '▀',
-                (_, Half::Body) => '▄',
+                // A quadrant keeps the full body half even on a one-column
+                // candle, with a narrower stem in the other half.
+                (Half::Body, Half::Wick) => '▛',
+                (Half::Wick, Half::Body) => '▙',
+                (Half::Body, Half::Empty) => '▀',
+                (Half::Empty, Half::Body) => '▄',
                 (Half::Wick, Half::Wick) => '│',
                 (Half::Wick, Half::Empty) => '╵',
                 (Half::Empty, Half::Wick) => '╷',
                 (Half::Empty, Half::Empty) => return None,
             };
-            Some((row, ch))
+            Some((row as u16, ch))
         })
-        .collect()
+    }
+
+    /// Keep a horizontal level on the correct side of each visible price.
+    /// Nearby levels may share an edge. The close takes precedence for a doji.
+    fn level_edge(self, c: &Candle, price: f64, mut edge: usize) -> usize {
+        for (level, at) in [
+            (c.close, self.close),
+            (c.open, self.open),
+            (c.high.max(c.open).max(c.close), self.high),
+            (c.low.min(c.open).min(c.close), self.low),
+        ] {
+            if price == level {
+                return at;
+            }
+            edge = if price > level {
+                edge.min(at)
+            } else {
+                edge.max(at)
+            };
+        }
+        edge
+    }
 }
 
 /// Body columns beside the wick column keep only the body halves.
 fn body_only(ch: char) -> char {
     match ch {
         '█' | '▀' | '▄' => ch,
+        '▛' => '▀',
+        '▙' => '▄',
         _ => ' ',
     }
 }
@@ -1551,8 +1656,58 @@ mod tests {
 
     #[test]
     fn candle_column_worked_example() {
-        let cols = candle_column(&candle(2.0, 9.0, 1.0, 6.0), 0.0, 10.0, 5);
-        assert_eq!(cols, vec![(0, '╷'), (1, '│'), (2, '█'), (3, '█'), (4, '▀')]);
+        let rows = CandleRows::new(&candle(2.0, 9.0, 1.0, 6.0), 0.0, 10.0, 5);
+        let cols: Vec<_> = rows.column().collect();
+        assert_eq!(cols, vec![(0, '╷'), (1, '│'), (2, '█'), (3, '█'), (4, '│')]);
+    }
+
+    #[test]
+    fn a_small_bounce_leaves_a_lower_wick_and_a_trade_at_the_low_has_none() {
+        let at_low = candle(8.0, 8.0, 4.0, 4.0);
+        let bounced = Candle {
+            close: 4.01,
+            ..at_low
+        };
+        let column = |c| {
+            CandleRows::new(c, 0.0, 10.0, 5)
+                .column()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(column(&at_low), [(1, '█'), (2, '█'), (3, '▀')]);
+        assert_eq!(column(&bounced), [(1, '█'), (2, '█'), (3, '╵')]);
+        // A tiny red body's close stays at its lower edge.
+        let tiny = CandleRows::new(&candle(5.1, 5.1, 5.0, 5.0), 0.0, 10.0, 5);
+        assert_eq!(tiny.column().collect::<Vec<_>>(), [(2, '█')]);
+        assert_eq!(candle_price_line(tiny.close, 5), (3, '⎺'));
+    }
+
+    #[test]
+    fn a_tiny_body_at_the_edge_of_a_short_plot_keeps_its_close_on_the_correct_side() {
+        let rising = CandleRows::new(&candle(100.0, 100.02, 100.0, 100.02), 99.5, 110.5, 5);
+        assert_eq!(rising.column().collect::<Vec<_>>(), [(4, '▄')]);
+        assert_eq!(candle_price_line(rising.close, 5), (4, '─'));
+        let falling = CandleRows::new(&candle(110.0, 110.0, 109.98, 109.98), 99.5, 110.5, 5);
+        assert_eq!(falling.column().collect::<Vec<_>>(), [(0, '▀')]);
+        assert_eq!(candle_price_line(falling.close, 5), (0, '─'));
+    }
+
+    #[test]
+    fn a_new_extreme_moves_only_its_own_end_of_a_tiny_candle() {
+        let rows = |high, low| CandleRows::new(&candle(high, high, low, low), 0.0, 10.0, 5);
+        assert_eq!(rows(5.2, 5.1).high, rows(5.2, 4.7).high);
+        assert_eq!(rows(4.9, 4.8).low, rows(5.3, 4.8).low);
+    }
+
+    #[test]
+    fn price_levels_stay_ordered_around_a_pullback_smaller_than_half_a_row() {
+        let c = candle(45.945, 46.515, 45.70, 46.51);
+        let rows = CandleRows::new(&c, 42.12, 55.51, 30);
+        let edge = |p| rows.level_edge(&c, p, candle_edge(p, 42.12, 55.51, 30));
+        assert_eq!(edge(c.high), rows.high);
+        assert_eq!(edge(c.close), rows.close);
+        assert!(edge(46.50) >= edge(c.close));
+        assert!(edge(46.512) <= edge(c.close));
+        assert_eq!(edge(c.low), rows.low);
     }
 
     #[test]
@@ -1598,7 +1753,8 @@ mod tests {
 
     #[test]
     fn doji_is_always_visible() {
-        let cols = candle_column(&candle(5.0, 5.0, 5.0, 5.0), 0.0, 10.0, 5);
+        let rows = CandleRows::new(&candle(5.0, 5.0, 5.0, 5.0), 0.0, 10.0, 5);
+        let cols: Vec<_> = rows.column().collect();
         assert_eq!(cols.len(), 1);
         assert!(matches!(cols[0].1, '▀' | '▄'));
     }

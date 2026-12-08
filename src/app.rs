@@ -870,20 +870,27 @@ impl App {
                 // cached rows this symbol started on.
                 self.source_trouble_since = None;
                 let was_cached = self.from_cache.remove(&symbol).is_some();
+                let previous = self.data.get(&symbol);
+                let now = self.now();
                 // A successful but partial response must not make a known
                 // current-session print disappear. Its original timestamp
                 // and reference close remain visible; a new session retires it.
-                if let Some(old) = self.data.get(&symbol)
+                if let Some(old) = previous
                     && old.quote.timing.extended.is_some()
-                    && old.quote.extended_price().is_some()
-                    && data.quote.extended_price().is_none()
+                    && old.quote.extended_price_at(now).is_some()
+                    && data.quote.extended_price_at(now).is_none()
                 {
                     data.quote.extended = old.quote.extended;
                     data.quote.timing.extended = old.quote.timing.extended;
                     data.quote.timing.extended_feed = old.quote.timing.extended_feed;
                     data.quote.timing.extended_reference = Some(old.quote.extended_reference());
                 }
-                if let Some(old) = self.data.get(&symbol)
+                let window = params.unwrap_or(self.window());
+                let previous_interval = self.data_window.get(&symbol).map(|w| w.1);
+                let same_interval =
+                    previous.filter(|_| !was_cached && previous_interval == Some(window.1));
+                data.update_current_bar(window.1, now.timestamp(), same_interval);
+                if let Some(old) = previous
                     && old.quote.price != data.quote.price
                     // The first real price after a cached one is not a tick:
                     // pulsing it would report yesterday's move as just now.
@@ -895,9 +902,7 @@ impl App {
                         (Instant::now(), data.quote.price > old.quote.price),
                     );
                 }
-                data.update_current_bar(self.interval);
-                self.data_window
-                    .insert(symbol.clone(), params.unwrap_or(self.window()));
+                self.data_window.insert(symbol.clone(), window);
                 self.data.insert(symbol, data);
                 self.last_update = Some(Local::now());
             }

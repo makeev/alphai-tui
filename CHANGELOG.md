@@ -5,6 +5,17 @@ the crates.io releases; from 0.7.0 on each one is also a git tag and a
 GitHub release with prebuilt binaries. The Homebrew tap, the AUR and the
 apt repository joined later, and carry every version since.
 
+## 0.45.3 - 2026-12-08
+
+- A forming candle keeps its high and low between price updates. When the
+  price pulls back, the body shrinks and the wick stays at the earlier
+  extreme. The price marker, previous close and alert lines share the same
+  scale, and news markers leave short wicks visible.
+- Partial or out-of-order quotes keep the newest confirmed price for the
+  current bar. If an Alpaca snapshot has a newer minute close, the chart
+  uses it while price alerts still require a timestamped trade. Once the
+  interval closes on its feed, the chart accepts the provider's final bar.
+
 ## 0.45.2 - 2026-12-05
 
 - Press `?` to see all 38 actions at once in a 110×32 terminal with the

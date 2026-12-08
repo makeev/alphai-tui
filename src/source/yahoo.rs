@@ -167,6 +167,7 @@ impl DataSource for Yahoo {
                 extended: extended.map(|(price, _)| price),
                 timing: QuoteTiming {
                     regular: meta.regular_market_time,
+                    regular_bar: None,
                     regular_feed: PriceFeed::Yahoo,
                     extended: extended.map(|(_, ts)| ts),
                     extended_feed: PriceFeed::Yahoo,
