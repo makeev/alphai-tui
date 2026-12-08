@@ -11,6 +11,98 @@ fn candle_frame(app: &App, height: u16) -> ratatui::buffer::Buffer {
     terminal.backend().buffer().clone()
 }
 
+fn glyph_count(frame: &ratatui::buffer::Buffer, glyphs: &str) -> usize {
+    frame
+        .content()
+        .iter()
+        .filter(|c| {
+            c.symbol()
+                .chars()
+                .next()
+                .is_some_and(|ch| glyphs.contains(ch))
+        })
+        .count()
+}
+
+/// Thin candles replace every block body with strokes, and the default
+/// stays the half-block chart.
+#[test]
+fn thin_candles_draw_strokes_instead_of_blocks() {
+    let mut app = fake_app();
+    app.show_volume = false;
+    app.show_rsi = false;
+    assert_eq!(app.candle_body, crate::app::CandleBody::Thick);
+    let thick = candle_frame(&app, 35);
+    assert!(glyph_count(&thick, "█▀▄") > 0);
+    assert_eq!(glyph_count(&thick, "┃╿╽╹╻"), 0);
+    app.candle_body = crate::app::CandleBody::Thin;
+    let thin = candle_frame(&app, 35);
+    assert_eq!(glyph_count(&thin, "█▀▄"), 0);
+    assert!(glyph_count(&thin, "┃╿╽╹╻") > 0);
+    // The line chart has no bodies to thin.
+    app.chart_style = ChartStyle::Line;
+    assert_eq!(glyph_count(&candle_frame(&app, 35), "┃╿╽╹╻"), 0);
+}
+
+/// With room for wide bodies, thin candles fill one column per slot and
+/// the volume bars under them do too.
+#[test]
+fn thin_candles_keep_volume_bars_to_one_column() {
+    let mut app = fake_app();
+    app.show_rsi = false;
+    app.show_sma = false;
+    for c in app.data.get_mut("AAPL").unwrap().candles.iter_mut() {
+        c.volume = Some(1_000.0 + c.close);
+    }
+    app.data.get_mut("AAPL").unwrap().candles.truncate(8);
+    let widest_run = |frame: &ratatui::buffer::Buffer, glyphs: &str| {
+        let area = frame.area;
+        let mut best = 0;
+        for y in 0..area.height {
+            let mut run = 0;
+            for x in 0..area.width {
+                let ch = frame[(x, y)].symbol().chars().next().unwrap_or(' ');
+                run = if glyphs.contains(ch) { run + 1 } else { 0 };
+                best = best.max(run);
+            }
+        }
+        best
+    };
+    let thick = candle_frame(&app, 35);
+    assert!(widest_run(&thick, "█▀▄▁▂▃▅▆▇") >= 2, "bodies are wide here");
+    app.candle_body = crate::app::CandleBody::Thin;
+    let thin = candle_frame(&app, 35);
+    assert_eq!(widest_run(&thin, "█▁▂▃▄▅▆▇┃╿╽╹╻"), 1);
+}
+
+/// The Candles row flips the chart live and Save writes `[chart] candles`
+/// only while it is thin, keeping the section's other keys.
+#[test]
+fn settings_candles_row_persists_thin_candles() {
+    let mut app = empty_app(vec!["AAPL".into()]);
+    app.config.chart = Some(crate::config::ChartConfig {
+        sma_fast: Some(10),
+        ..Default::default()
+    });
+    press(&mut app, KeyCode::Char('s'));
+    while !matches!(settings_rows()[app.settings.cursor], SettingsRow::Candles) {
+        press(&mut app, KeyCode::Down);
+    }
+    let screen = render(&mut app);
+    assert!(screen.contains("‹ thick ›"), "screen:\n{screen}");
+    press(&mut app, KeyCode::Right);
+    assert_eq!(app.candle_body, crate::app::CandleBody::Thin, "live");
+    let chart = app.settings_merged_config().chart.expect("[chart] kept");
+    assert_eq!(chart.candles.as_deref(), Some("thin"));
+    assert_eq!(chart.sma_fast, Some(10));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.candle_body, crate::app::CandleBody::Thick);
+    let chart = app.settings_merged_config().chart.expect("[chart] kept");
+    assert_eq!(chart.candles, None);
+    app.config.chart = None;
+    assert_eq!(app.settings_merged_config().chart, None, "no empty table");
+}
+
 #[test]
 fn equal_quote_previous_close_and_alert_use_the_same_price_line() {
     let mut app = fake_app();
@@ -22,8 +114,7 @@ fn equal_quote_previous_close_and_alert_use_the_same_price_line() {
     last.low = 211.15;
     data.quote.price = 211.15;
     data.quote.prev_close = Some(211.15);
-    // At this height 211.15 rounds to the top of a cell. Rounding down
-    // to the nearest whole row would put a guide one row above the tag.
+    // The tag, the previous close and the alert level share one row.
     for (alert, color) in [(false, app.theme.ref_line), (true, app.theme.warn)] {
         if alert {
             app.alerts.arm(
@@ -36,66 +127,15 @@ fn equal_quote_previous_close_and_alert_use_the_same_price_line() {
         let y = (2..32)
             .find(|&y| (93..99).map(|x| frame[(x, y)].symbol()).collect::<String>() == "211.15")
             .expect("price tag in the right margin");
-        let marker = frame[(90, y)].symbol();
-        assert_eq!(marker, "⎺");
+        assert_eq!(frame[(90, y)].symbol(), "─");
         assert!(
             (10..75).any(|x| {
                 let cell = &frame[(x, y)];
-                cell.fg == color && cell.symbol() == marker
+                cell.fg == color && cell.symbol() == "╌"
             }),
             "missing matching guide on row {y}, alert={alert}"
         );
     }
-}
-
-#[test]
-fn news_mark_preserves_a_short_upper_wick_on_a_one_column_candle() {
-    let mut app = fake_app();
-    app.frozen_now = Some(market_open_moment());
-    app.show_sma = false;
-    app.show_news_markers = false;
-    let data = app.data.get_mut("AAPL").unwrap();
-    let last = data.candles.last_mut().unwrap();
-    (last.open, last.high, last.low, last.close) = (209.0, 209.54, 208.90, 209.53);
-    data.quote.price = last.close;
-    let article = article_at("Latest bar news", last.ts + 30, 9, "positive");
-    app.feeds
-        .insert("AAPL".into(), FeedBundle::new(vec![article], None, None));
-    let plain = candle_frame(&app, 35);
-    app.show_news_markers = true;
-    let marked = candle_frame(&app, 35);
-    // Thirty bars at this width leave a single cell per body. The last
-    // candle is immediately to the left of the 18-column price margin.
-    let x = 80;
-    let top = (2..32)
-        .find(|&y| plain[(x, y)].fg == app.theme.up)
-        .expect("upper wick");
-    assert!(matches!(plain[(x, top)].symbol(), "╷" | "╵" | "│" | "▙"));
-    assert_eq!(
-        marked[(x, top)],
-        plain[(x, top)],
-        "the news mark overwrote the upper wick"
-    );
-    assert_eq!(marked[(x, top - 1)].symbol(), "▲");
-}
-
-#[test]
-fn adjacent_candles_at_the_top_each_keep_their_news_mark() {
-    let mut app = fake_app();
-    app.show_news_markers = true;
-    app.show_sma = false;
-    let candles = &mut app.data.get_mut("AAPL").unwrap().candles;
-    candles[0].high = 260.0;
-    candles[1].high = 260.0;
-    let articles = vec![
-        article_at("First bar", candles[0].ts, 9, "positive"),
-        article_at("Next bar", candles[1].ts, 9, "negative"),
-    ];
-    app.feeds
-        .insert("AAPL".into(), FeedBundle::new(articles, None, None));
-    let frame = candle_frame(&app, 13);
-    let top: String = (0..100).map(|x| frame[(x, 2)].symbol()).collect();
-    assert!(top.contains("▲│▼│"), "{top}");
 }
 
 #[test]

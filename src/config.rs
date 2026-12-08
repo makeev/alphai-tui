@@ -8,7 +8,9 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::alphai;
-use crate::app::{ChartStyle, InsiderChartWindow, NewsLayout, NewsScope, RANGE_PRESETS};
+use crate::app::{
+    CandleBody, ChartStyle, InsiderChartWindow, NewsLayout, NewsScope, RANGE_PRESETS,
+};
 use crate::category::{self, Categories};
 use crate::domain::{Interval, Range};
 use crate::indicators::{self, MaType};
@@ -292,6 +294,8 @@ pub struct ChartConfig {
     pub session_shading: Option<bool>,
     pub time_grid: Option<bool>,
     pub style: Option<String>,
+    /// `thick` (block bodies, the default) or `thin` (line bodies).
+    pub candles: Option<String>,
     pub sma: Option<bool>,
     pub ma_type: Option<String>,
     pub rsi: Option<bool>,
@@ -335,6 +339,7 @@ pub struct ChartDefaults {
     pub session_shading: bool,
     pub time_grid: bool,
     pub style: ChartStyle,
+    pub candles: CandleBody,
     pub sma: bool,
     /// Simple or exponential; the periods below serve whichever is picked.
     pub ma_type: MaType,
@@ -361,6 +366,7 @@ impl Default for ChartDefaults {
             session_shading: true,
             time_grid: true,
             style: ChartStyle::Candles,
+            candles: CandleBody::Thick,
             sma: true,
             ma_type: MaType::Sma,
             rsi: true,
@@ -608,6 +614,14 @@ fn resolve_chart(raw: Option<&ChartConfig>, warnings: &mut Vec<String>) -> Chart
             "line" => out.style = ChartStyle::Line,
             other => warnings.push(format!(
                 "[chart] style: unknown \"{other}\" (candles or line), keeping candles"
+            )),
+        }
+    }
+    if let Some(raw) = &raw.candles {
+        match CandleBody::parse(raw) {
+            Some(body) => out.candles = body,
+            None => warnings.push(format!(
+                "[chart] candles: unknown \"{raw}\" (thick or thin), keeping thick"
             )),
         }
     }
@@ -1804,6 +1818,24 @@ avg_price = 100
         let (resolved, _) = resolve(&Config::default(), None);
         assert!(resolved.chart.volume);
         assert_eq!(resolved.chart.ma_type, MaType::Sma);
+    }
+
+    #[test]
+    fn candles_resolve_thick_by_default_and_warn_on_unknown() {
+        assert_eq!(
+            resolve(&Config::default(), None).0.chart.candles,
+            CandleBody::Thick
+        );
+        for (raw, want) in [("thin", CandleBody::Thin), (" THICK ", CandleBody::Thick)] {
+            let cfg: Config = toml::from_str(&format!("[chart]\ncandles = \"{raw}\"")).unwrap();
+            let (resolved, warnings) = resolve(&cfg, None);
+            assert_eq!(resolved.chart.candles, want, "at {raw:?}");
+            assert!(warnings.is_empty(), "{warnings:?}");
+        }
+        let cfg: Config = toml::from_str("[chart]\ncandles = \"hollow\"").unwrap();
+        let (resolved, warnings) = resolve(&cfg, None);
+        assert_eq!(resolved.chart.candles, CandleBody::Thick);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 
     #[test]

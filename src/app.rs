@@ -61,6 +61,41 @@ pub enum ChartStyle {
     Line,
 }
 
+/// How a candle is drawn. Thick bodies are half blocks; a wick that ends in
+/// the cell holding the body's edge hides behind the body. Thin candles are
+/// one column of box-drawing strokes, a heavy body and a light wick, which
+/// share a cell, so that wick stays visible.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CandleBody {
+    #[default]
+    Thick,
+    Thin,
+}
+
+impl CandleBody {
+    pub const ALL: [Self; 2] = [Self::Thick, Self::Thin];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Thick => "thick",
+            Self::Thin => "thin",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|c| c.name().eq_ignore_ascii_case(raw.trim()))
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Thick => Self::Thin,
+            Self::Thin => Self::Thick,
+        }
+    }
+}
+
 /// News feed scope the f key cycles: the selected ticker, its corporate
 /// events (filings and releases with a typed event, months deep), the whole
 /// market (story-collapsed), or the 48h trending top 10. Session-only, like
@@ -466,6 +501,9 @@ pub struct App {
     pub portfolio_state: TableState,
     // Chart options: seeded from [chart], then session-only toggles
     pub chart_style: ChartStyle,
+    /// Thick (block) or thin (stroke) candles; the settings row flips it
+    /// live and Save writes `[chart] candles`.
+    pub candle_body: CandleBody,
     pub show_sma: bool,
     pub show_rsi: bool,
     pub show_volume: bool,
@@ -658,6 +696,7 @@ impl App {
             last_update: None,
             table_state: TableState::default(),
             chart_style: init.chart.style,
+            candle_body: init.chart.candles,
             show_sma: init.chart.sma,
             show_rsi: init.chart.rsi,
             show_volume: init.chart.volume,

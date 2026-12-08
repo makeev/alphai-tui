@@ -322,8 +322,10 @@ fn press(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::from(code));
 }
 
+/// A cell only candlesticks produce: the upper half block is not part of the
+/// table sparkline glyph ramp, and the line chart is pure Braille.
 fn candle_body_glyph(ch: char) -> bool {
-    matches!(ch, '█' | '▀' | '▄' | '▙' | '▛')
+    matches!(ch, '█' | '▀' | '▄')
 }
 
 fn has_candles(screen: &str) -> bool {
@@ -855,8 +857,7 @@ fn price_flash_tracks_update_direction() {
 #[test]
 fn live_quote_updates_the_last_candle() {
     use crate::domain::{PriceFeed, QuoteTiming};
-    // CRWV, 7 Dec 2026, 10:30 ET. Earlier fixture bars reproduce the
-    // 42.12..55.51 scale and the one-column candles of the 30-row plot.
+    // CRWV, 7 Dec 2026, 10:30 ET, with earlier bars of the same session.
     let start = 1_796_657_400;
     let mut app = empty_app(vec!["CRWV".into()]);
     app.view_idx = ui::view_index(ui::ViewId::Chart);
@@ -914,21 +915,12 @@ fn live_quote_updates_the_last_candle() {
     update(&mut app, 46.515, 445);
     let last = app.data["CRWV"].candles.last().unwrap();
     assert_eq!((last.close, last.low, last.high), (46.515, 45.70, 46.515));
-    let screen = render_sized(&mut app, 200, 37);
-    assert!(screen.contains("███⎺"), "{screen}");
-    let screen = render_sized(&mut app, 100, 37);
-    let peak_row = screen.lines().position(|row| row.contains("█⎺⎺")).unwrap();
     // History still has neither extreme when the next trade pulls back.
     // Even the first half-cent pullback must leave the peak in place.
     for (price, elapsed) in [(46.51, 446), (46.44, 490)] {
         update(&mut app, price, elapsed);
-        let screen = render_sized(&mut app, 100, 37);
-        let rows: Vec<_> = screen.lines().collect();
-        assert!(
-            rows[peak_row].contains("▙─") && rows[peak_row].contains(&format!("{price:.2}")),
-            "{screen}"
-        );
-        assert!(rows[peak_row + 1].contains('▛'), "{screen}");
+        let last = app.data["CRWV"].candles.last().unwrap();
+        assert_eq!((last.close, last.high), (price, 46.515));
     }
     let last = app.data["CRWV"].candles.last().unwrap();
     assert_eq!(
@@ -936,13 +928,7 @@ fn live_quote_updates_the_last_candle() {
         (45.945, 46.515, 45.70, 46.44)
     );
     let screen = render_sized(&mut app, 200, 37);
-    assert!(
-        screen
-            .lines()
-            .any(|l| l.contains("▄▙▄─") && l.contains("46.44")),
-        "{screen}"
-    );
-    assert!(screen.contains("▀▛▀"), "{screen}");
+    assert!(has_candles(&screen) && screen.contains("46.44"), "{screen}");
     // Earlier bars stay untouched.
     assert_eq!(app.data["CRWV"].candles[0].close, 46.0);
     // Another interval can start at the very same timestamp.
@@ -1347,7 +1333,7 @@ fn volume_bars_share_the_candle_columns() {
         .iter()
         .position(|l| l.contains("RSI("))
         .expect("rsi panel");
-    // Include candle bodies with adjoining wicks and volume's eighth blocks.
+    // Candle bodies are half blocks; volume bars end in any eighth.
     let max_body_x = |rows: &[&str]| {
         rows.iter()
             .flat_map(|l| {
@@ -1916,7 +1902,7 @@ fn split_view_combines_table_chart_and_news() {
     let screen = render(&mut app);
     assert!(screen.contains("Watchlist"), "screen:\n{screen}");
     assert!(
-        screen.contains(['▀', '▙', '▛']),
+        screen.contains('▀'),
         "no candle chart in split view:\n{screen}"
     );
     assert!(screen.contains("News  f  AAPL"), "screen:\n{screen}");

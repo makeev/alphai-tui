@@ -5,6 +5,20 @@ the crates.io releases; from 0.7.0 on each one is also a git tag and a
 GitHub release with prebuilt binaries. The Homebrew tap, the AUR and the
 apt repository joined later, and carry every version since.
 
+## 0.46.0 - 2026-12-08
+
+- Thin candles. The new Candles row in the settings screen, or
+  `[chart] candles = "thin"`, draws each candle as one column of lines: a
+  heavy line for the body and a light one for the wick. A wick that ends in
+  the same cell as the body stays visible, so a forming candle shows a
+  shorter bounce than thick candles do. Thick candles remain the default.
+- Thick candles are drawn with half blocks again, as in 0.45.2. The
+  quarter-block glyphs from 0.45.3 turned one-column candles into flag
+  shapes. The price marker, previous close and alert lines are back on whole
+  rows.
+- The forming candle still keeps its high and low between price updates, and
+  the Alpaca minute close from 0.45.3 stays.
+
 ## 0.45.3 - 2026-12-08
 
 - A forming candle keeps its high and low between price updates. When the

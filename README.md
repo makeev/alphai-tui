@@ -280,9 +280,12 @@ shows their source, timestamp and age; a new premarket retires the previous
 after-hours quote even if the first new trade has not arrived yet.
 
 Each matching price update moves the forming candle's close. The candle
-keeps the high and low it has reached. The chart fits the body and wicks
-between those extremes in half-row steps. When the entire price range fits
-in a single half-row, the candle occupies one mark.
+keeps the high and low it has reached between updates. The chart draws in
+half-row steps: a wick shows once it reaches past the cell that holds the
+edge of the body. Thin candles draw the body as a heavy line and the wick as
+a light one, so a wick that ends inside that cell stays visible too. Switch
+with the Candles row in the settings screen, which shows it live, or set
+`[chart] candles = "thin"`. Thick candles are the default.
 
 ### 5 Insider: what the people inside the company did
 
@@ -1286,6 +1289,7 @@ alphai_ttl_secs = 300     # news/sentiment/insider cache lifetime, 30 to 86400
 
 [chart]
 style = "candles"         # candles | line
+candles = "thick"         # thick (block bodies) | thin (line bodies); also a row in the settings screen
 sma = true                # moving average overlays visible at start
 ma_type = "sma"           # sma | ema, both using the periods below
 rsi = true                # RSI panel visible at start

@@ -3,6 +3,7 @@ use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
+use crate::app::CandleBody;
 use crate::app::{App, NewsLayout, SettingsRow, SettingsState, settings_rows};
 use crate::config::{ALPHAI_KEY_FIELD, Config, KeyField};
 use crate::source::extended::{Coverage, ExtendedSource, Provider};
@@ -73,7 +74,8 @@ enum Fit {
     /// No config path, and no blank line above the keys help.
     Tighter,
     /// Nor the keys help, the blank above Save or the rule above the
-    /// description, which is only as long as it is. 80x24 fits exactly.
+    /// description, which is only as long as it is. At 80x24 the box then
+    /// scrolls with the cursor for its last rows.
     Tightest,
 }
 
@@ -279,6 +281,17 @@ fn row_text(
             format!("‹ {} ›", s.theme_choice),
             Hint::Plain("color preset; } / { cycle it anywhere".to_string()),
         ),
+        SettingsRow::Candles => (
+            "Candles",
+            format!("‹ {} ›", s.candles_choice.name()),
+            Hint::Plain(
+                match s.candles_choice {
+                    CandleBody::Thick => "block bodies",
+                    CandleBody::Thin => "line bodies, short wicks stay visible",
+                }
+                .to_string(),
+            ),
+        ),
         SettingsRow::Animations => (
             "Animations",
             format!("‹ {} ›", if s.animations_choice { "on" } else { "off" }),
@@ -380,6 +393,10 @@ fn describe(s: &SettingsState, info: &SourceInfo, row: SettingsRow) -> String {
             .to_string(),
         SettingsRow::ThemeChoice => "Color preset, previewed live. } and { cycle it anywhere; \
              single colors can be set under [theme] in the config file."
+            .to_string(),
+        SettingsRow::Candles => "thick draws candle bodies as blocks. thin draws a heavy line \
+             for the body and a light one for the wick, so a wick that ends in the same cell \
+             as the body stays visible. The chart behind this box shows it live."
             .to_string(),
         SettingsRow::Animations => "Price color fades and a refresh spinner. \
              Off keeps a steady * while requests run. Applies live; Save remembers it."

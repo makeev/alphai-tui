@@ -15,7 +15,7 @@ use crate::config::{self, ALPHAI_KEY_FIELD, Config, KeyField};
 use crate::source::extended::ExtendedSource;
 use crate::source::{alpaca_keys, make_source, registry};
 
-use super::{App, NewsLayout};
+use super::{App, CandleBody, NewsLayout};
 use crate::theme::Panels;
 
 /// State of the settings overlay; the cursor walks `settings_rows()`.
@@ -48,6 +48,8 @@ pub struct SettingsState {
     /// The panel look on screen; applies live as it cycles, and Save
     /// writes it to `[ui] borders`.
     pub borders_choice: Panels,
+    /// Thick or thin candles; applies live, Save writes `[chart] candles`.
+    pub candles_choice: CandleBody,
     pub animations_choice: bool,
     /// Whether the app takes the mouse; applies live, Save writes
     /// `[ui] mouse`.
@@ -76,6 +78,8 @@ pub enum SettingsRow {
     Borders,
     /// The color preset (cycles the same list as the p key, live).
     ThemeChoice,
+    /// Block or stroke candles (live).
+    Candles,
     /// Price color fades and the refresh spinner (live).
     Animations,
     /// Clicks and the wheel, or the terminal's own text selection (live).
@@ -129,6 +133,7 @@ pub fn settings_rows() -> &'static [SettingsRow] {
         rows.push(SettingsRow::CollapseNews);
         rows.push(SettingsRow::Borders);
         rows.push(SettingsRow::ThemeChoice);
+        rows.push(SettingsRow::Candles);
         rows.push(SettingsRow::Animations);
         rows.push(SettingsRow::Mouse);
         rows.push(SettingsRow::Save);
@@ -171,6 +176,7 @@ impl App {
         s.news_layout_choice = self.news_layout;
         s.collapse_news_choice = self.collapse_news;
         s.borders_choice = self.theme.panels;
+        s.candles_choice = self.candle_body;
         s.animations_choice = self.animations;
         s.mouse_choice = self.mouse;
     }
@@ -221,6 +227,7 @@ impl App {
                 | SettingsRow::NewsLayout
                 | SettingsRow::CollapseNews
                 | SettingsRow::Borders
+                | SettingsRow::Candles
                 | SettingsRow::Animations
                 | SettingsRow::Mouse
                 | SettingsRow::ThemeChoice => self.cycle_row(1),
@@ -276,6 +283,11 @@ impl App {
                 self.theme.panels = panels;
             }
             SettingsRow::ThemeChoice => self.cycle_theme_choice(dir),
+            SettingsRow::Candles => {
+                // Live: the chart behind the overlay is the preview.
+                self.candle_body = self.candle_body.toggled();
+                self.settings.candles_choice = self.candle_body;
+            }
             SettingsRow::Animations => {
                 self.animations = !self.animations;
                 self.settings.animations_choice = self.animations;
@@ -346,6 +358,13 @@ impl App {
         ui.animations = (!self.settings.animations_choice).then_some(false);
         ui.mouse = (!self.settings.mouse_choice).then_some(false);
         cfg.ui = (ui != config::UiConfig::default()).then_some(ui);
+        // `[chart]` is otherwise file-only: keep its other keys, write
+        // `candles` only when it is not the default, and drop a table
+        // left empty.
+        let mut chart = cfg.chart.take().unwrap_or_default();
+        let candles = self.settings.candles_choice;
+        chart.candles = (candles != CandleBody::default()).then(|| candles.name().to_string());
+        cfg.chart = (chart != config::ChartConfig::default()).then_some(chart);
         if let Some(secs) = parse_every(&self.settings.every_input) {
             cfg.every = Some(secs);
         }
