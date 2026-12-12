@@ -5660,6 +5660,33 @@ fn portfolio_view_values_every_holding_and_totals_them() {
     assert!(screen.contains("cost 3,300.00"), "basis, screen:\n{screen}");
 }
 
+#[test]
+fn mixed_portfolio_uses_entry_prices_for_total_and_closes_for_today() {
+    let mut app = held_app();
+    app.positions[0].qty = 100.0;
+    app.positions[1].qty = -90.0;
+    for pos in &mut app.positions {
+        pos.avg_price = 80.0;
+        app.data.get_mut(&pos.symbol).unwrap().quote =
+            plain_quote(&pos.symbol, 101.0, Some(100.0), Some("USD"));
+    }
+
+    // P&L is 210 on 15,200 at entry. Today's move is 10 on 19,000.
+    let screen = portfolio_screen(&mut app);
+    let total = screen.lines().find(|line| line.contains("Total")).unwrap();
+    assert!(
+        total.contains("+210.00") && total.contains("+1.38%"),
+        "{total}"
+    );
+
+    app.view_idx = ui::view_index(ui::ViewId::Summary);
+    let summary = render_sized(&mut app, 180, 30);
+    assert!(
+        summary.contains("portfolio today +10.00 (+0.05%)"),
+        "{summary}"
+    );
+}
+
 fn premarket_holding() -> App {
     let mut app = empty_app(vec!["CRWV".into()]);
     app.positions = vec![Position {

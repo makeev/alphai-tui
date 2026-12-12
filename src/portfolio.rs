@@ -96,16 +96,25 @@ impl Position {
 pub struct Totals {
     pub value: f64,
     pub cost: f64,
+    /// Long and short entry values both contribute to the percentage base.
+    gross_cost: f64,
     pub pnl: f64,
     /// None when not one priced row stated a previous close.
     pub day_pnl: Option<f64>,
+    /// Absolute starting values of just the rows contributing to day_pnl.
+    gross_day_start: f64,
     pub priced: usize,
     pub total: usize,
 }
 
 impl Totals {
     pub fn pnl_pct(&self) -> Option<f64> {
-        (self.cost != 0.0).then(|| self.pnl / self.cost.abs() * 100.0)
+        (self.gross_cost > 0.0).then(|| self.pnl / self.gross_cost * 100.0)
+    }
+
+    pub fn day_pnl_pct(&self) -> Option<f64> {
+        let day = self.day_pnl?;
+        (self.gross_day_start > 0.0).then(|| day / self.gross_day_start * 100.0)
     }
 }
 
@@ -121,11 +130,16 @@ pub fn totals<'a>(
         let Some(quote) = quote else { continue };
         t.priced += 1;
         let price = price_at(quote, now);
-        t.value += pos.value(price);
-        t.cost += pos.cost();
+        let value = pos.value(price);
+        let cost = pos.cost();
+        t.value += value;
+        t.cost += cost;
+        t.gross_cost += cost.abs();
         t.pnl += pos.pnl(price);
         if let Some(day) = pos.day_pnl(quote, now) {
             *t.day_pnl.get_or_insert(0.0) += day;
+            // Recover each holding's value at the same close used for its day move.
+            t.gross_day_start += (value - day).abs();
         }
     }
     t
@@ -296,12 +310,21 @@ mod tests {
         // Measured against the money at risk, so the gain reads positive.
         assert_eq!(p.pnl_pct(90.0), Some(10.0));
         assert_eq!(p.pnl(110.0), -100.0);
+        let q = quote(90.0, Some(100.0));
+        let t = totals([(&p, Some(&q))].into_iter(), at(15));
+        assert_eq!(t.pnl_pct(), Some(10.0));
+        assert_eq!(t.day_pnl_pct(), Some(10.0));
     }
 
     #[test]
     fn a_zero_basis_has_no_percentage() {
-        assert_eq!(pos(10.0, 0.0).pnl_pct(110.0), None);
-        assert_eq!(pos(10.0, 0.0).pnl(110.0), 1100.0);
+        let p = pos(10.0, 0.0);
+        assert_eq!(p.pnl_pct(110.0), None);
+        assert_eq!(p.pnl(110.0), 1100.0);
+        let q = quote(110.0, Some(0.0));
+        let t = totals([(&p, Some(&q))].into_iter(), at(15));
+        assert_eq!(t.pnl_pct(), None);
+        assert_eq!(t.day_pnl_pct(), None);
     }
 
     #[test]
@@ -333,10 +356,41 @@ mod tests {
     }
 
     #[test]
+    fn mixed_portfolio_keeps_a_percentage_when_costs_cancel() {
+        let long = pos(100.0, 100.0);
+        let short = pos(-100.0, 100.0);
+        let up = quote(101.0, Some(100.0));
+        let down = quote(99.0, Some(100.0));
+        let t = totals(
+            [(&long, Some(&up)), (&short, Some(&down))].into_iter(),
+            at(15),
+        );
+        assert_eq!(t.cost, 0.0);
+        assert_eq!(t.value, 200.0);
+        assert_eq!(t.pnl, 200.0);
+        assert_eq!(t.pnl_pct(), Some(1.0));
+        assert_eq!(t.day_pnl_pct(), Some(1.0));
+    }
+
+    #[test]
+    fn day_percentage_only_counts_holdings_with_a_reference_close() {
+        let a = pos(10.0, 80.0);
+        let b = pos(10.0, 80.0);
+        let qa = quote(101.0, Some(100.0));
+        let qb = quote(101.0, None);
+        let t = totals([(&a, Some(&qa)), (&b, Some(&qb))].into_iter(), at(15));
+        assert_eq!(t.day_pnl, Some(10.0));
+        assert_eq!(t.day_pnl_pct(), Some(1.0));
+        assert_eq!(t.pnl_pct(), Some(26.25));
+    }
+
+    #[test]
     fn totals_have_no_day_move_when_no_row_states_one() {
         let a = pos(10.0, 100.0);
         let qa = quote(110.0, None);
-        assert_eq!(totals([(&a, Some(&qa))].into_iter(), at(15)).day_pnl, None);
+        let t = totals([(&a, Some(&qa))].into_iter(), at(15));
+        assert_eq!(t.day_pnl, None);
+        assert_eq!(t.day_pnl_pct(), None);
     }
 
     #[test]
@@ -354,6 +408,7 @@ mod tests {
         near(t.value, 18_256.0);
         near(t.pnl, 204.0);
         near(t.day_pnl.unwrap(), 432.0);
+        near(t.day_pnl_pct().unwrap(), 432.0 / (400.0 * 89.12) * 100.0);
     }
 
     #[test]

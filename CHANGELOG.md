@@ -5,6 +5,16 @@ the crates.io releases; from 0.7.0 on each one is also a git tag and a
 GitHub release with prebuilt binaries. The Homebrew tap, the AUR and the
 apt repository joined later, and carry every version since.
 
+## 0.46.1 - 2026-12-12
+
+- Fixed inflated or missing percentages in Portfolio and Summary when
+  holding both longs and shorts. Total `P&L%` counts both sides at their
+  entry prices. For example, a $10 gain on $10,000 long and $9,000 short
+  now shows +0.05%. Profit and loss amounts are unchanged.
+- Summary calculates `portfolio today` against the combined size of the
+  positions at the reference close. A holding without a reference price
+  stays out of both the day's gain or loss and its percentage.
+
 ## 0.46.0 - 2026-12-08
 
 - Thin candles. The new Candles row in the settings screen, or

@@ -275,8 +275,6 @@ fn day_zones(app: &App, now: DateTime<Utc>) -> Vec<Vec<Span<'static>>> {
             now,
         );
         if let Some(day) = totals.day_pnl {
-            let start = totals.value - day;
-            let pct = (start.abs() > 0.0).then(|| day / start.abs() * 100.0);
             let mut zone = vec![
                 Span::styled("   portfolio today ", theme.subtle()),
                 Span::styled(
@@ -284,7 +282,7 @@ fn day_zones(app: &App, now: DateTime<Utc>) -> Vec<Vec<Span<'static>>> {
                     Style::new().fg(move_color(Some(day), theme)),
                 ),
             ];
-            if let Some(pct) = pct {
+            if let Some(pct) = totals.day_pnl_pct() {
                 zone.push(Span::styled(
                     format!(" ({pct:+.2}%)"),
                     Style::new().fg(move_color(Some(day), theme)),

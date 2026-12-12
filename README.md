@@ -426,6 +426,12 @@ independently of the `E` candle toggle. An extended `Last` carries a `*`.
 During premarket, `Day` starts at the latest regular close; after hours,
 it includes both the regular session and the extended move.
 
+The total `P&L%` divides profit or loss by the sum of absolute entry
+values. The `portfolio today` percentage in Summary uses absolute values
+at the reference close, counting only holdings with a known daily move.
+Longs and shorts both add to these bases. The displayed `cost` and
+`Value` totals keep their signs.
+
 There is no currency conversion here and there is not going to be one: if
 the holdings quote in more than one currency, the total says `mixed
 currencies` rather than pretending the sum means something.
