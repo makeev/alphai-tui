@@ -5,6 +5,17 @@ the crates.io releases; from 0.7.0 on each one is also a git tag and a
 GitHub release with prebuilt binaries. The Homebrew tap, the AUR and the
 apt repository joined later, and carry every version since.
 
+## 0.47.0 - 2026-12-21
+
+- On first launch, Split opens with a chart and your watchlist. You can
+  follow prices without an account. Press `s` whenever you need Settings.
+- To add news, SEC filings and earnings, click **Connect AlphAI** or press
+  `Enter` in Split. The masked prompt saves only your API key. Your saved
+  watchlist and theme stay unchanged. Press `Esc` to cancel.
+- The README now shows the first run without a key and an 11-second tour
+  from a headline to its candle and analysis. Expand the NVDA example for
+  a closer look, or open individual sections for data sources and settings.
+
 ## 0.46.2 - 2026-12-21
 
 - Split, News, Chart, Insider and Earnings now follow the holding selected
