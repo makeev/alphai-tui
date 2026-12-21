@@ -5,71 +5,65 @@
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/makeev/alphai-tui/blob/main/LICENSE)
 [![alphai-tui on The Terminal Index](https://cli.masoko.net/badge/alphai-tui.svg)](https://cli.masoko.net/tools/alphai-tui/)
 
-An open-source, Bloomberg-style stock dashboard for the terminal that also
-answers why the price moved. Live quotes and candlestick charts on one side;
-on the other, for the same ticker, AI-scored news with a full analysis of
-each story, the SEC Form 4 insider filings and a structured read of the last
-earnings report. A watchlist calendar brings upcoming company reports and
-US macro releases into the same workspace. One Rust binary built on
-[ratatui](https://ratatui.rs), no browser tab, and no account needed for the
-prices. Coming from tickrs or ticker? See [how it compares](#how-it-compares).
+**Stock charts and financial news in your terminal.** Select a headline
+to highlight the corresponding candle and read the AI analysis beside the chart.
 
-![alphai-tui demo: the split dashboard with the quote rail, the news view with the chart over the list and the full AI analysis card beside it, the story read in place under the chart, the ticker's corporate events and the market-wide scope, a year of SEC Form 4 insider filings labelled by why each sale happened, the earnings read, the summary cards and heat map, the portfolio and the candlestick chart with moving averages, volume and RSI](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/demo.gif)
+Track prices without an account. A free AlphAI key adds scored news,
+SEC filings, earnings and a calendar.
+
+[Quick start](#quick-start) · [Install](#install) · [Nine views](#the-screens) · [Shortcuts](#keys) · [Sources](#data-sources) · [Config](#configuration) · [Compare with tickrs and ticker](#how-it-compares)
+
+![The NVDA chart highlights each selected headline. The second story opens below the chart.](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/intro.gif)
+
+`2` News · `↑` `↓` Select a headline · `v` Expand the analysis · [Full tour (69 seconds)](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/demo.gif)
+
+<details>
+<summary>See the NVDA analysis up close</summary>
+
+<img src="https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/impact.png" width="440" alt="NVDA analysis from the clip. AlphAI rates the impact neutral with high confidence and flags weaker demand in China as a risk to the rally.">
+
+</details>
+
+## Quick start
+
+**Homebrew** (macOS and Linux) · [Windows, apt, AUR, Cargo and binary downloads](#install)
 
 ```sh
-brew install makeev/tap/alphai-tui
-alphai-tui --theme dracula NVDA AAPL MSFT
+brew install \
+  makeev/tap/alphai-tui
+alphai-tui --theme dracula \
+  NVDA AAPL MSFT
 ```
 
-[Install on macOS, Linux or Windows](#install) · [Quick start](#quick-start) · [Keys](#keys)
+**First run without a key.** Split opens with your watchlist and a chart
+of the first ticker. You can start tracking prices right away.
 
-The first run opens Split with a watchlist and a chart. Yahoo quotes work
-without a key. Press `Enter` in Split to connect a free
-[AlphAI](https://alphai.io?utm_source=alphai-tui&utm_medium=referral) key
-for News, Insider, Earnings and Calendar. Press `s` for settings, including
-other price sources such as Finnhub, Alpaca and Tiingo.
+![First launch with no API key. Split shows the NVDA chart, an NVDA, AAPL and MSFT watchlist, and a Connect AlphAI button in the News panel.](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/first.png)
+
+Use `↑` and `↓` to switch tickers, `a` to add one and `q` to quit.
+To keep this watchlist and theme, press `s` and choose **Save and close**.
+
+**Add news and filings.** Get a free [AlphAI](https://alphai.io?utm_source=alphai-tui&utm_medium=referral)
+key under **Account → API keys**.
+
+- **In Split**, click **Connect AlphAI** or press `Enter`. Paste your key
+  into the masked field and press `Enter` to save just the key.
+- **From the shell**, set `ALPHAI_API_KEY` before launch to load news
+  without storing the key in the config file.
+
+Press `2` for News. Use a terminal at least 120 columns wide to see the
+chart above the headlines as in the clip.
 
 ## The screens
 
-Nine views, one keystroke apart (`1` to `9`, or Tab). Some follow the
-selected ticker; Summary, Portfolio and Calendar cover several names.
-One line under the tabs carries the selected ticker's price into all of them.
-The screenshots use the `dracula` preset.
+Press a number to jump to a view or `Tab` to cycle through them.
+The [quote rail](#the-quote-rail-in-every-view) keeps the selected price
+visible across views. The screenshots use the `dracula` preset.
 
-### The quote rail, in every view
-
-![alphai-tui quote rail: the symbol and price, the day's change, the after-hours print with its time, what the holding has made, the session badge with a countdown to the opening bell, each part between thin rules](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/rail.png)
-
-Price, the change on the day, the extended-hours print measured against the
-regular close, what you are up or down on the ticker if you hold any of it,
-what the US market is doing right now (pre, live, post or closed) and how
-long until the next bell, whether the feed is delayed, where the price sits
-between the day's low and high, and, where the source reports them and the
-terminal is wide enough, the year's range and the day's volume. The rest of
-the watchlist follows as percentages.
-
-Each part sits between thin rules (`NBIS 115.88 USD │ ▼ -12.76 -9.92% │
-AH 112.80 -2.66% · 19:59 │ ○ closed · opens in 55h`), and only the numbers
-that say which way a price went carry its color; times and sources stay in
-the faint tier. When the provider supplies a trade timestamp and feed, they
-follow the session badge (`Tiingo 13 Nov 16:00`, the time of the trade, not
-of the last refresh). A trade more than 20 minutes old during the session
-moves ahead of the extended print in the warning color, since the price
-beside it is then not the market's. With borderless panels the parts are
-spaced apart instead of ruled. The header keeps navigation and connection
-status.
-
-The flag prioritizes a filing that landed today, then the focused ticker's
-next report within today and the following six ET dates, then the next
-high-importance macro event. Portfolio, Calendar and Earnings use the ticker
-in focus. The flag reads the shared fresh calendar cache. Estimated macro
-dates keep an `est.` label, and postponed or cancelled events do not flag.
-
-So the News, Insider and Earnings views are never a ticker name with no
-price attached, and moving between tickers with the arrow keys is not a
-blind jump. Parts drop one at a time as the terminal narrows, the symbol and
-the price surviving to the last; `[ui] quote_rail = false` turns the line
-off, and a terminal under 12 rows gives the row back to the view.
+| Access | Views |
+| --- | --- |
+| No key needed | [1 Split](#1-split-the-default-view) · [3 Table](#3-table-the-watchlist-full-width) · [4 Chart](#4-chart-candles-averages-volume-rsi) · [7 Summary](#7-summary-the-whole-watchlist-at-once) · [8 Portfolio](#8-portfolio-what-you-hold-and-what-it-did) |
+| Free AlphAI key | [2 News](#2-news-the-story-and-what-it-means) · [5 Insider](#5-insider-what-the-people-inside-the-company-did) · [6 Earnings](#6-earnings-the-filing-read) · [9 Calendar](#9-calendar-reports-and-macro-releases) |
 
 ### 1 Split: the default view
 
@@ -239,11 +233,9 @@ The ticker's news is marked on the candles it was published in: `▲` and
 event, brighter for a higher relevance score, and the freshest of them
 named on the bottom border. An event that can move a stock on its own,
 such as an offering, a deal or a dividend cut, counts two points higher
-than the coverage it shares a candle with. So the move and its reason share a column instead of living in
-different views. `n` turns the marks off. They are drawn from the news the
-app already holds for that ticker, which the Split and News views keep
-fresh, so they never cost an API request and they are simply absent until
-one of those views has loaded that ticker's feed. The chart's top right
+than the coverage it shares a candle with. `n` turns the marks off.
+The marks use the ticker's news cached by Split or News. They appear once
+the feed loads and cost no extra API requests. The chart's top right
 corner keeps a key to what is on screen: the kinds of mark it draws
 (`▲ bullish ▼ bearish ◆ neutral △ event`, or `• news` in line mode) and a
 swatch for each session shade it shows (`pre`, `post`).
@@ -261,9 +253,8 @@ and 17:00 after-hours closes on half days; crypto remains 24/7.
 A bar is its interval at every width. When the plot is too narrow for
 every bar of the window, the newest bars that fit are drawn and the title
 counts the rest: `last 70 of 192 bars`. Bars are never merged into larger
-candles, so the half-width chart in the split view draws the same bars as
-the chart view, fewer of them, and the price axis follows the bars on
-screen. To see more of the window, widen the terminal or pick a coarser
+candles. The narrower chart in News shows fewer bars than the full-width
+chart in Split. The price axis follows the bars on screen. To see more of the window, widen the terminal or pick a coarser
 interval with `t`.
 
 The time axis adapts its label spacing to the terminal width, gives the
@@ -532,6 +523,41 @@ rows while requests run. Failed groups wait for a manual retry; 401, 403 and
 429 pause all corporate groups. A bad group is never split into extra requests.
 The calendar does not fetch each company's full earnings history.
 
+### The quote rail, in every view
+
+![alphai-tui quote rail: the symbol and price, the day's change, the after-hours print with its time, what the holding has made, the session badge with a countdown to the opening bell, each part between thin rules](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/rail.png)
+
+Price, the change on the day, the extended-hours print measured against the
+regular close, what you are up or down on the ticker if you hold any of it,
+what the US market is doing right now (pre, live, post or closed) and how
+long until the next bell, whether the feed is delayed, where the price sits
+between the day's low and high, and, where the source reports them and the
+terminal is wide enough, the year's range and the day's volume. The rest of
+the watchlist follows as percentages.
+
+Each part sits between thin rules (`NBIS 115.88 USD │ ▼ -12.76 -9.92% │
+AH 112.80 -2.66% · 19:59 │ ○ closed · opens in 55h`), and only the numbers
+that say which way a price went carry its color; times and sources stay in
+the faint tier. When the provider supplies a trade timestamp and feed, they
+follow the session badge (`Tiingo 13 Nov 16:00`, the time of the trade, not
+of the last refresh). A trade more than 20 minutes old during the session
+moves ahead of the extended print in the warning color, since the price
+beside it is then not the market's. With borderless panels the parts are
+spaced apart instead of ruled. The header keeps navigation and connection
+status.
+
+The flag prioritizes a filing that landed today, then the focused ticker's
+next report within today and the following six ET dates, then the next
+high-importance macro event. Portfolio, Calendar and Earnings use the ticker
+in focus. The flag reads the shared fresh calendar cache. Estimated macro
+dates keep an `est.` label, and postponed or cancelled events do not flag.
+
+So the News, Insider and Earnings views are never a ticker name with no
+price attached, and moving between tickers with the arrow keys is not a
+blind jump. Parts drop one at a time as the terminal narrows, the symbol and
+the price surviving to the last; `[ui] quote_rail = false` turns the line
+off, and a terminal under 12 rows gives the row back to the view.
+
 ### Price alerts
 
 `A` sets a one-shot price alert for the selected ticker, or the selected
@@ -581,6 +607,9 @@ all rules.
 38 actions fit in a 110×32 terminal with the default bindings. Narrower
 panes show a single list. Use the up and down keys, the paging keys or
 the mouse wheel to scroll.
+
+In the **Connect AlphAI** prompt, `Ctrl-U` clears the masked field.
+Press `Esc` to cancel without saving.
 
 `s` opens the settings, grouped into
 prices (the source, where pre and after hours come from, the poll
@@ -736,21 +765,7 @@ cd alphai-tui
 cargo run --release -- AAPL MSFT NVDA BTC-USD
 ```
 
-## Quick start
-
-```sh
-alphai-tui --theme dracula NVDA AAPL MSFT
-```
-
-Use `↑` and `↓` to change the ticker on the chart. To keep this list
-and theme for the next run, press `s` and choose **Save and close**.
-
-For news, get a free key at [alphai.io](https://alphai.io?utm_source=alphai-tui&utm_medium=referral)
-under **Account → API keys**. Press `Enter` or click **Connect AlphAI**
-in the News panel. Paste the key into the masked field and press `Enter`
-to save just the key. `Ctrl-U` clears the field and `Esc` cancels.
-If you already set `ALPHAI_API_KEY`, news loads on startup and the
-environment key stays out of the config file.
+## Options
 
 ```sh
 alphai-tui --once AAPL      # print quotes to stdout and exit (for scripts)
@@ -758,8 +773,6 @@ alphai-tui --json AAPL      # the same run as JSON, for a status bar
 alphai-tui -s finnhub NVDA  # explicit source for one run
 alphai-tui --doctor         # check the config, keys and sources, then exit
 ```
-
-## Options
 
 | Flag | Default | Meaning |
 |------|---------|---------|
@@ -1039,7 +1052,11 @@ get a sourced brief without leaving the terminal.
 
 ## Data sources
 
-**Prices**
+Yahoo provides prices by default, with no API key. Press `s` to switch
+sources. AlphAI news works with all four.
+
+<details>
+<summary>Yahoo · quotes and charts without a key</summary>
 
 - `yahoo`: no API key, intraday quote and history in one request. Timing
   varies by exchange; extended quotes use the source's timestamps, never
@@ -1047,6 +1064,12 @@ get a sourced brief without leaving the terminal.
   `EURUSD=X`. Includes extended hours, 52-week range and full market volume.
   A daily chart may make an additional cached intraday request to timestamp
   its extended quote. `E` controls which candles are drawn.
+
+</details>
+
+<details>
+<summary>Finnhub · quotes and session charts</summary>
+
 - `finnhub`: needs a key (free at [finnhub.io](https://finnhub.io)).
   Real-time-ish quotes; historical candles are premium-only there, so charts
   build up from quotes collected during the session and reset on restart.
@@ -1059,6 +1082,12 @@ get a sourced brief without leaving the terminal.
   Its quote endpoint covers the regular session only, so no 52 week range
   or volume, and the extended-hours price is borrowed (see
   "Pre and after hours" below).
+
+</details>
+
+<details>
+<summary>Alpaca · IEX, SIP and API keys</summary>
+
 - `alpaca`: needs a key id and secret (free at
   [alpaca.markets](https://alpaca.markets)). Realtime quotes from the IEX
   feed plus real historical bars, so charts are complete right after start
@@ -1109,6 +1138,12 @@ get a sourced brief without leaving the terminal.
   of a liquid name's extended hours, so the first fill of a chart window
   follows up to three more pages to reach the start of the IEX series;
   later refreshes take the newest page only.
+
+</details>
+
+<details>
+<summary>Tiingo · coverage and rate limits</summary>
+
 - `tiingo`: needs a key from [tiingo.com](https://www.tiingo.com), free or
   paid. Quotes and intraday bars come from IEX in real time, pre and post
   market included from 08:00 to 17:30 ET. Daily charts use Tiingo's
@@ -1140,7 +1175,10 @@ get a sourced brief without leaving the terminal.
   allowance runs out, the error names it, and the automatic switch below
   moves to another source.
 
-**Pre and after hours**
+</details>
+
+<details>
+<summary>Pre and after hours · extended quotes</summary>
 
 IEX, the feed behind `alpaca` on its free plan and behind `tiingo`, is one
 exchange, and before the open it barely trades: on 30 September 2026 by
@@ -1171,7 +1209,10 @@ already on screen without failing the price poll. A Yahoo IP block pauses
 the borrowed Yahoo requests across the watchlist for 30 minutes. Extended
 quotes stay available with `E` off, independently of the candle setting.
 
-**When a source stops answering**
+</details>
+
+<details>
+<summary>Outages · cache and automatic switching</summary>
 
 Every keyless quote feed throttles by IP sooner or later, and Yahoo's
 blocks are long: measured from one address, the first arrived after about
@@ -1199,7 +1240,10 @@ Three things happen here instead:
   use, `s` picks another by hand, and `source_fallback = false` in the
   config turns the whole thing off.
 
-**News, sentiment, insider**
+</details>
+
+<details>
+<summary>AlphAI · news, filings and API limits</summary>
 
 - [AlphAI](https://alphai.io?utm_source=alphai-tui&utm_medium=referral): AI-enriched financial news feed. Every
   article carries validated tickers, a category, a deterministic 1 to 10
@@ -1255,24 +1299,24 @@ Ticker forms follow the US/Yahoo convention (`AAPL`, `BTC-USD`, `VOD.L`),
 which is also what AlphAI uses. Finnhub-specific symbols like
 `BINANCE:BTCUSDT` will not have news attached.
 
+</details>
+
 ## Configuration
 
-`~/.config/alphai-tui/config.toml` on Linux and macOS (`%APPDATA%` on
-Windows). The app creates the file with mode 0600 on Unix since it can hold
-keys. `--config PATH` points at a different file. Saving the settings also
-persists the watchlist on screen, and `a` and `d` write it straight away.
-`a`, `d` and `p` apply their one change to the file as it is on disk,
-under a lock file beside it, so several tmux panes on one config do not
-undo each other. Every key is optional. A misspelled value
-in the `[ui]`, `[chart]`, `[theme]` or `[keybindings]` sections prints a
-warning on startup and keeps that entry's default, and a broken
-`[[positions]]` entry is skipped on its own. A file that does not parse at
-all, say after a TOML syntax error, runs the session on the defaults, says
-so in the footer and is not written to until it loads again; Save in the
-settings screen keeps a copy as `config.toml.broken` before replacing it.
-Fixed while the app runs, it is picked up by a restart. The `[ui]` and `[chart]` sections set startup
-defaults; the session keys (`x`, `f`, `g`, `+`, `-`, `C`, `c`, `m`, `i`, `b`, `e`, `n`, `t`)
-still change everything live without persisting it:
+Press `s` to open Settings. **Save and close** saves the current watchlist
+along with your settings. Adding (`a`) or removing (`d`) a ticker saves
+that change immediately.
+
+- `~/.config/alphai-tui/config.toml` on Linux and macOS
+- `%APPDATA%\alphai-tui\config.toml` on Windows
+- `--config PATH` for a different file
+
+<details>
+<summary>Example config.toml with positions</summary>
+
+Every key is optional. The `[ui]` and `[chart]` sections set startup
+defaults. You can change them for the current session with `x`, `f`, `g`,
+`+`, `-`, `C`, `c`, `m`, `i`, `b`, `e`, `n` and `t`.
 
 ```toml
 source = "yahoo"
@@ -1355,9 +1399,35 @@ profit. `avg_price` is what one unit cost on average: this is not a ledger
 and it does not keep lots, so a second buy means updating the average
 yourself (or letting `p` overwrite the line).
 
+</details>
+
+<details>
+<summary>Permissions, shared edits and recovery</summary>
+
+On Unix the app creates the file with mode `0600` because it can hold
+API keys. If `XDG_CONFIG_HOME` is an absolute path, it replaces `~/.config`.
+The `a`, `d` and `p` keys each apply one change to the file on disk.
+A lock file beside it keeps tmux panes from overwriting each other's edits.
+
+An invalid value in `[ui]`, `[chart]`, `[theme]` or `[keybindings]` triggers
+a startup warning and falls back to the default for that setting. The app
+skips invalid `[[positions]]` entries individually.
+
+If the TOML fails to parse, the app uses defaults, shows a warning in the
+footer and pauses automatic saves. Fix the file and restart, or save from
+Settings to back up the original as `config.toml.broken` and replace it.
+
+</details>
+
 ### Colors
 
-`[theme] preset` swaps in a ready-made palette:
+Try `--theme dracula` for one run. Press `}` or `{` to preview other themes.
+To keep one, press `s`, go to **Theme**, use `←` or `→` and save.
+
+<details>
+<summary>Theme gallery and borderless panels</summary>
+
+To set a preset in the config file, use the `[theme]` section.
 
 ```toml
 [theme]
@@ -1398,10 +1468,6 @@ in the accent color:
 
 ![alphai-tui split view in the dracula preset with borders = "none": tinted panels separated by a narrow gutter, each titled on a tab, the watchlist edged in the accent, in place of frame lines](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/borderless.png)
 
-`}` and `{` walk the presets live, `--theme catppuccin-mocha` picks one
-for a single run, and the Theme row in the settings screen (`s`) does
-both: `←` `→` cycle it with a live preview, Save writes it here.
-
 Available: `default`, `catppuccin-mocha`, `catppuccin-macchiato`,
 `catppuccin-frappe`, `catppuccin-latte`, `dracula`, `gruvbox-dark`,
 `gruvbox-light`, `nord`, `aardvark-ink`, `aardvark-blue` (the last two
@@ -1418,6 +1484,11 @@ three stay apart. `default` uses ANSI foregrounds, no panel tint and
 subtle RGB session backgrounds;
 `session_shading = false` preserves a fully transparent chart background
 with `default`.
+
+</details>
+
+<details>
+<summary>Color overrides and session shading</summary>
 
 To keep the terminal's background with a named preset, set
 `background = "reset"` under `[theme]` and choose a preset suited to that
@@ -1465,11 +1536,17 @@ and body text, secondary text in the family's subtext shade, a cursor row
 that keeps each column's color, and a panel tint one step off the background.
 With `default`, these slots continue to use the terminal's colors.
 
+</details>
+
 ### Custom keybindings
 
-The optional `[keybindings]` table rebinds any action. An action you list
-replaces its default keys entirely; actions you leave out keep theirs. The
-value is one key or a list of keys:
+Press `?` to see the current shortcuts. Use `[keybindings]` to replace the
+defaults for individual actions. Other actions keep their shortcuts.
+
+<details>
+<summary>Bindings, actions and reserved keys</summary>
+
+Each action accepts a single key or a list of keys.
 
 ```toml
 [keybindings]
@@ -1503,16 +1580,18 @@ A bad or reserved key, an unknown action, or a key claimed by two actions prints
 warning on startup and falls back safely; the footer always shows the keys
 that are actually bound.
 
+</details>
+
 ### Not configurable on purpose
 
-The AlphAI response cache (5 minutes), the feed page sizes, the 2 second
-poll floor and the chart warm-up factors are fixed. They keep the app a
-fair citizen of the free API tiers, and a config knob for them would turn
-an innocent-looking file into an abuse vector. `ALPACA_FEED`,
+Feed page sizes, the two-second minimum poll interval and chart warm-up
+factors are fixed to limit requests on free API plans. `ALPACA_FEED`,
 `ALPHAI_API_URL`, `ALPACA_DATA_URL`, `YAHOO_CHART_URL` and `TIINGO_API_URL`
 stay env-only debug overrides for the same reason.
 
 ## Architecture
+
+alphai-tui is a single Rust binary built with [Ratatui](https://ratatui.rs).
 
 ```
 src/
