@@ -268,6 +268,7 @@ fn the_header_names_settings_and_help() {
     let mut app = fake_app();
     let screen = draw(&mut app, 160, 40);
     let header = screen.lines().next().unwrap();
+    assert!(header.contains("alphai: key set"), "{header}");
     assert!(
         header.trim_end().ends_with("s  settings  ?  help"),
         "{header}"
@@ -295,6 +296,43 @@ fn the_header_points_a_keyless_reader_at_the_plate() {
     let header = screen.lines().next().unwrap();
     assert!(header.contains("alphai: no key  s  settings"), "{header}");
     assert!(!header.contains("(s)"), "{header}");
+}
+
+#[test]
+fn connect_follows_the_open_binding_and_clicks_in_each_keyless_panel() {
+    let mut app = fake_app();
+    app.alphai_enabled = false;
+    app.keymap = crate::keymap::Keymap::from_config([("open", vec!["w"])], &mut Vec::new());
+    for view in [
+        ui::ViewId::Split,
+        ui::ViewId::News,
+        ui::ViewId::Insider,
+        ui::ViewId::Earnings,
+        ui::ViewId::Calendar,
+    ] {
+        app.view_idx = ui::view_index(view);
+        let screen = draw(&mut app, 80, 24);
+        assert!(screen.contains("w  Connect AlphAI"), "{screen}");
+        let button = button(&app, Button::Key(Action::Open));
+        let row = screen.lines().nth(usize::from(button.y)).unwrap();
+        let label: String = row
+            .chars()
+            .skip(usize::from(button.x))
+            .take(usize::from(button.width))
+            .collect();
+        assert_eq!(label.trim(), "w  Connect AlphAI", "{screen}");
+        press(&mut app, Button::Key(Action::Open));
+        assert!(app.prompt.open && app.prompt.kind == crate::app::PromptKind::AlphaiKey);
+        super::press(&mut app, KeyCode::Esc);
+        super::press(&mut app, KeyCode::Enter);
+        assert!(!app.prompt.open);
+        super::press(&mut app, KeyCode::Char('w'));
+        assert!(app.prompt.open);
+        super::press(&mut app, KeyCode::Esc);
+    }
+    app.view_idx = ui::view_index(ui::ViewId::Portfolio);
+    super::press(&mut app, KeyCode::Char('w'));
+    assert!(!app.prompt.open);
 }
 
 /// The chart's corner names the kinds of news mark it draws, in the marks'

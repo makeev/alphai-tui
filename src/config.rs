@@ -1113,6 +1113,35 @@ pub fn update_positions<T>(
     Ok((cfg, (report, changes)))
 }
 
+/// Save the first AlphAI key without persisting the current pane's CLI
+/// options. Re-read under the lock so a second pane cannot replace a key
+/// saved while its prompt was open. TOML errors can quote credentials.
+pub fn save_alphai_key(p: &Path, key: &str) -> Result<()> {
+    let key = key.trim();
+    if key.is_empty() {
+        anyhow::bail!("Enter an AlphAI key.");
+    }
+
+    let _lock = lock(p).map_err(|_| anyhow::anyhow!("Could not lock the config. Try again."))?;
+    let invalid = || anyhow::anyhow!("Fix the config before saving the key.");
+    let mut document: toml::Table = match std::fs::read_to_string(p) {
+        Ok(text) => toml::from_str(&text).map_err(|_| invalid())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+        Err(_) => anyhow::bail!("Could not read the config."),
+    };
+    let mut cfg: Config = document.clone().try_into().map_err(|_| invalid())?;
+    let field = ALPHAI_KEY_FIELD.config_name;
+    if cfg.keys.get(field).is_some_and(|v| !v.trim().is_empty()) {
+        anyhow::bail!("Key already saved. Restart alphai-tui to use it.");
+    }
+    cfg.keys.insert(field.into(), key.into());
+    let failed = || anyhow::anyhow!("Could not save the AlphAI key.");
+    let keys = toml::Value::try_from(&cfg.keys).map_err(|_| failed())?;
+    document.insert("keys".into(), keys);
+    let raw = toml::to_string_pretty(&document).map_err(|_| failed())?;
+    save_serialized(p, &raw).map_err(|_| failed())
+}
+
 /// Save in the settings screen: writes `cfg` whole, under the lock. The
 /// holdings are not on that screen, so they come from the file as it is
 /// now, with `pending` (the keypress edits that never reached it) on top.
@@ -1382,6 +1411,62 @@ avg_price = 100
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("config.toml")
+    }
+
+    #[test]
+    fn save_alphai_key_creates_only_the_key() {
+        let p = scratch("new-key");
+        assert!(save_alphai_key(&p, "  ").is_err());
+        assert!(!p.exists());
+        save_alphai_key(&p, "  test-key  ").unwrap();
+        let saved: toml::Table = toml::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let expected: toml::Table = toml::from_str("keys.alphai = 'test-key'").unwrap();
+        assert_eq!(saved, expected);
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn save_alphai_key_preserves_the_rest_of_the_document() {
+        let p = scratch("merge-key");
+        let raw = r#"
+watchlist = ["ABC", "DEF"]
+every = 30
+[keys]
+finnhub = "fh-test"
+future_provider = "keep"
+alphai = "  "
+[future]
+mode = [1, 2]
+[[positions]]
+symbol = "ABC"
+qty = -5
+avg_price = 12.34
+note = "also keep"
+"#;
+        std::fs::write(&p, raw).unwrap();
+        save_alphai_key(&p, "new-key").unwrap();
+        let saved: toml::Table = toml::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let expected: toml::Table =
+            toml::from_str(&raw.replace("alphai = \"  \"", "alphai = \"new-key\"")).unwrap();
+        assert_eq!(saved, expected);
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn save_alphai_key_refuses_broken_configs_and_another_panes_key() {
+        let p = scratch("refuse-key");
+        for raw in [
+            "keys.alphai = 'private-existing",
+            "every = 'private-invalid'",
+            "keys.alphai = 'private-existing'",
+        ] {
+            std::fs::write(&p, raw).unwrap();
+            let err = save_alphai_key(&p, "private-new").unwrap_err();
+            assert!(!format!("{err:#}").contains("private"));
+            assert!(err.to_string().len() <= 52);
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), raw);
+        }
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
     }
 
     /// A holding missing a field, or with a word for a number, used to fail

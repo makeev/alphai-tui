@@ -156,9 +156,11 @@ pub enum PromptKind {
     Position,
     /// A one-shot price crossing for the focused ticker (A).
     Alert,
+    /// Optional setup from an AlphAI view that has no key yet.
+    AlphaiKey,
 }
 
-/// State of the prompt overlay (a, p and A anywhere). Ticker syntax is checked
+/// State of the one-line prompt. Ticker syntax is checked
 /// before adding it; whether it exists is still the source's answer.
 #[derive(Default)]
 pub struct Prompt {
@@ -406,7 +408,6 @@ pub struct AppInit {
     /// Resolved from `[keybindings]` (defaults when the section is absent).
     pub keymap: Keymap,
     pub alphai_enabled: bool,
-    pub first_run: bool,
     /// Why the config file did not load, when it exists but does not: the
     /// session runs on the defaults and says so in the footer.
     pub config_error: Option<String>,
@@ -767,10 +768,6 @@ impl App {
             rx: init.rx,
             refresh: init.refresh,
         };
-        if init.first_run {
-            app.open_settings();
-            app.settings.first_run = true;
-        }
         // The stderr warning is behind the TUI until it exits, and a reader
         // who sees no keys and no watchlist would think the file was lost.
         if let Some(error) = init.config_error {
@@ -1166,6 +1163,17 @@ impl App {
                 }
             }
             Action::Refresh => self.manual_refresh(),
+            Action::Open
+                if !self.alphai_enabled
+                    && (self.view_id() == ui::ViewId::Split
+                        || ui::VIEWS[self.view_idx].requires_alphai()) =>
+            {
+                self.prompt = Prompt {
+                    open: true,
+                    kind: PromptKind::AlphaiKey,
+                    ..Default::default()
+                };
+            }
             // Insider: f filters by the sale label, x switches between the
             // filings and the people. The people mode owns the cursor keys
             // (they would page the feed otherwise); +/- still move the size
@@ -1363,12 +1371,12 @@ impl App {
     /// the settings pattern, so typing "d" is a letter rather than the
     /// remove action.
     fn handle_prompt_key(&mut self, key: KeyEvent) -> bool {
-        // Tickers are short; a position line carries two numbers as well.
-        // The caps are there so a stuck key cannot grow the line past its
-        // box.
+        // A pasted key can be longer than the box. Only its mask is
+        // clipped, never the credential sent to the server.
         let cap = match self.prompt.kind {
-            PromptKind::Ticker => 16,
-            PromptKind::Position | PromptKind::Alert => 32,
+            PromptKind::Ticker => Some(16),
+            PromptKind::Position | PromptKind::Alert => Some(32),
+            PromptKind::AlphaiKey => None,
         };
         match key.code {
             KeyCode::Esc => self.prompt = Prompt::default(),
@@ -1393,7 +1401,8 @@ impl App {
                 if !key
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                    && self.prompt.input.chars().count() < cap =>
+                    && !c.is_control()
+                    && cap.is_none_or(|limit| self.prompt.input.chars().count() < limit) =>
             {
                 self.prompt.input.push(c);
                 self.prompt.error = None;
@@ -1408,12 +1417,31 @@ impl App {
         match self.prompt.kind {
             PromptKind::Ticker => self.add_symbol(&typed),
             PromptKind::Alert => self.commit_alert(&typed),
+            PromptKind::AlphaiKey => self.connect_alphai(typed.trim()),
             PromptKind::Position => {
                 let target = self.prompt.target.clone();
                 let entry = portfolio::parse_entry(&typed, &target)?;
                 self.apply_position(entry)
             }
         }
+    }
+
+    /// Only activate a key after it has been saved. A regular Settings
+    /// Save also adopts CLI overrides, which this one-field form must not do.
+    fn connect_alphai(&mut self, key: &str) -> Result<(), String> {
+        if key.is_empty() || key.contains(char::is_whitespace) {
+            return Err("Paste one API key without spaces.".into());
+        }
+        let path = self
+            .config_path
+            .as_deref()
+            .ok_or("No config directory available.")?;
+        config::save_alphai_key(path, key).map_err(|e| e.to_string())?;
+        self.config
+            .keys
+            .insert(config::ALPHAI_KEY_FIELD.config_name.into(), key.into());
+        self.change_alphai_key(Some(key.into()));
+        Ok(())
     }
 
     /// Opens the position prompt on the ticker in front of the reader: the

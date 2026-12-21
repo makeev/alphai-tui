@@ -44,7 +44,7 @@ static GENERAL: &[Row] = &[
     Row::Act(Action::Right, "next ticker"),
     Row::Act(Action::PageUp, "scroll up one page"),
     Row::Act(Action::PageDown, "scroll down one page"),
-    Row::Act(Action::Open, "open source or earnings"),
+    Row::Act(Action::Open, "open link or connect AlphAI"),
     Row::Act(Action::Card, "read the selected item"),
 ];
 

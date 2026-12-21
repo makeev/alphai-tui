@@ -286,7 +286,6 @@ fn main() -> Result<()> {
         ui,
         keymap: resolved.keymap,
         alphai_enabled: alphai_key.is_some(),
-        first_run: cfg_state == config::FileState::Missing,
         config_error: match cfg_state {
             config::FileState::Broken(e) => Some(e),
             _ => None,

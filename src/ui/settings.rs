@@ -1,5 +1,5 @@
 use ratatui::Frame;
-use ratatui::style::{Style, Stylize};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
@@ -48,8 +48,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
         .modal()
         .title(app.theme.heading(" Settings "))
         .border_style(Style::new().fg(app.theme.accent));
-    // Even the compact form can outgrow a small pane or the first-run
-    // welcome. Keep the selected row reachable as new settings are added.
+    // Even the compact form can outgrow a small pane.
     let selected_line = lines
         .iter()
         .position(|line| line.spans.first().is_some_and(|span| span.content == "▶ "))
@@ -85,22 +84,6 @@ fn build(app: &App, draft: &Config, inner: usize, fit: Fit) -> Vec<Line<'static>
     let s = &app.settings;
     let theme = &app.theme;
     let mut lines: Vec<Line> = Vec::new();
-    if s.first_run {
-        lines.push(Line::from(" Welcome to alphai-tui.").bold());
-        lines.push(Line::from(
-            " Prices work out of the box via Yahoo, no key needed.",
-        ));
-        lines.push(Line::from(
-            " The News and Insider views use the AlphAI API: get a free key at",
-        ));
-        lines.push(Line::from(vec![
-            Span::raw(" "),
-            Span::styled("https://alphai.io", Style::new().fg(theme.accent)),
-            Span::raw(" (Account -> API keys) and paste it below."),
-        ]));
-        lines.push(Line::from(""));
-    }
-
     let info = source_info(s);
     for (i, row) in settings_rows().iter().enumerate() {
         let selected = s.cursor == i;
@@ -470,10 +453,14 @@ fn rate_note(s: &SettingsState, draft: &Config, symbols: usize) -> Option<String
     registry::rate_warning(info, symbols, every.max(2), sip)
 }
 
-/// While editing show the raw buffer with a cursor mark; otherwise mask.
+/// Keep the cursor visible even for a long paste. Never draw the input.
+pub(super) fn masked_input(input: &str) -> String {
+    "•".repeat(input.chars().take(24).count())
+}
+
 fn field_value(s: &SettingsState, row: usize, stored: &str) -> String {
     if s.cursor == row && s.editing {
-        format!("{}▏", s.input)
+        format!("{}▏", masked_input(&s.input))
     } else {
         mask(stored)
     }

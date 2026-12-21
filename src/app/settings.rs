@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{self, ALPHAI_KEY_FIELD, Config, KeyField};
 use crate::source::extended::ExtendedSource;
@@ -22,9 +22,6 @@ use crate::theme::Panels;
 #[derive(Default)]
 pub struct SettingsState {
     pub open: bool,
-    /// True on the very first launch (no config file yet): the overlay opens
-    /// by itself and shows a short welcome text.
-    pub first_run: bool,
     pub cursor: usize,
     pub editing: bool,
     pub input: String,
@@ -195,11 +192,18 @@ impl App {
                         SettingsRow::PollEvery => s.every_input = value,
                         _ => {}
                     }
+                    s.input.clear();
                     s.editing = false;
                 }
-                KeyCode::Esc => s.editing = false,
+                KeyCode::Esc => {
+                    s.input.clear();
+                    s.editing = false;
+                }
                 KeyCode::Backspace => {
                     s.input.pop();
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    s.input.clear();
                 }
                 KeyCode::Char(c) if !c.is_control() && !c.is_whitespace() => s.input.push(c),
                 _ => {}
@@ -208,10 +212,7 @@ impl App {
         }
         match key.code {
             KeyCode::Char('q') => return true,
-            KeyCode::Esc => {
-                self.settings.open = false;
-                self.settings.first_run = false;
-            }
+            KeyCode::Esc => self.settings.open = false,
             KeyCode::Up | KeyCode::Char('k') => {
                 self.settings.cursor = self.settings.cursor.saturating_sub(1)
             }
@@ -471,7 +472,6 @@ impl App {
                 self.on_defaults = false;
                 self.config = cfg;
                 self.settings.open = false;
-                self.settings.first_run = false;
                 if let Some(aside) = aside {
                     let name = aside.file_name().unwrap_or_default().to_string_lossy();
                     self.notice = Some((

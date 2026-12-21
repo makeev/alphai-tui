@@ -1,4 +1,4 @@
-//! The prompt over the view: a ticker (a), holding (p) or price alert (A).
+//! One-line prompts for tickers, holdings, price alerts and AlphAI setup.
 //!
 //! Deliberately not a form. The watchlist used to be reachable only
 //! through CLI arguments or by hand-editing the config, which meant
@@ -30,6 +30,10 @@ pub fn render(f: &mut Frame, app: &mut App) {
             " Add ticker ".to_string(),
             " enter add · esc cancel · Save in settings keeps it",
         ),
+        PromptKind::AlphaiKey => (
+            " Connect AlphAI ".to_string(),
+            " enter save key · esc cancel",
+        ),
         // The position line is saved to the config the moment it is
         // entered, so the hint says so rather than pointing at Save.
         PromptKind::Position => (
@@ -44,9 +48,14 @@ pub fn render(f: &mut Frame, app: &mut App) {
     // A block cursor rather than a real one: the terminal's cursor is left
     // hidden for the whole app, and one more glyph is cheaper than turning
     // it on and placing it for a single overlay.
+    let (label, input) = if prompt.kind == PromptKind::AlphaiKey {
+        (" API key  ", super::settings::masked_input(&prompt.input))
+    } else {
+        (" ", prompt.input.clone())
+    };
     let typed = Line::from(vec![
-        Span::raw(" "),
-        Span::styled(prompt.input.clone(), Style::new().bold()),
+        Span::raw(label),
+        Span::styled(input, Style::new().bold()),
         Span::styled("▏", Style::new().fg(theme.accent)),
     ]);
     let message = match &prompt.error {
@@ -54,6 +63,9 @@ pub fn render(f: &mut Frame, app: &mut App) {
             format!(" {err}"),
             Style::new().fg(theme.error),
         )),
+        None if prompt.kind == PromptKind::AlphaiKey => {
+            Line::from(" Paste your key from alphai.io → Account → API keys").style(theme.subtle())
+        }
         None => Line::from(Span::raw(" ").style(app.theme.subtle())),
     };
     let hint = Line::from(Span::raw(hint).style(app.theme.subtle()));

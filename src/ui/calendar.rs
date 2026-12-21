@@ -911,10 +911,6 @@ pub(crate) fn render_calendar_at(f: &mut Frame, area: Rect, app: &mut App, now: 
             .style(app.theme.subtle()),
         );
     }
-    if !app.alphai_enabled {
-        super::news::render_gate_with(f, area, &block, app, alphai::CALENDAR_KEY, true);
-        return;
-    }
     let inner = block.inner(area);
     f.render_widget(block, area);
     if inner.is_empty() {

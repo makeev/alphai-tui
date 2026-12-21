@@ -17,15 +17,17 @@ prices. Coming from tickrs or ticker? See [how it compares](#how-it-compares).
 ![alphai-tui demo: the split dashboard with the quote rail, the news view with the chart over the list and the full AI analysis card beside it, the story read in place under the chart, the ticker's corporate events and the market-wide scope, a year of SEC Form 4 insider filings labelled by why each sale happened, the earnings read, the summary cards and heat map, the portfolio and the candlestick chart with moving averages, volume and RSI](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/demo.gif)
 
 ```sh
-brew install makeev/tap/alphai-tui   # also cargo, apt, AUR, x-cmd, or a prebuilt binary
-alphai-tui NVDA AVGO AAPL MSFT META TSLA AMZN GOOGL BTC-USD
+brew install makeev/tap/alphai-tui
+alphai-tui --theme dracula NVDA AAPL MSFT
 ```
 
-Quotes and charts run keyless on Yahoo, or on Finnhub, Alpaca or Tiingo
-with their own keys. The News, Insider, Earnings and Calendar views run on a free
+[Install on macOS, Linux or Windows](#install) · [Quick start](#quick-start) · [Keys](#keys)
+
+The first run opens Split with a watchlist and a chart. Yahoo quotes work
+without a key. Press `Enter` in Split to connect a free
 [AlphAI](https://alphai.io?utm_source=alphai-tui&utm_medium=referral) key
-that you paste once in the settings screen. The first run walks you through
-both, and after that a bare `alphai-tui` reopens your watchlist.
+for News, Insider, Earnings and Calendar. Press `s` for settings, including
+other price sources such as Finnhub, Alpaca and Tiingo.
 
 ## The screens
 
@@ -737,13 +739,18 @@ cargo run --release -- AAPL MSFT NVDA BTC-USD
 ## Quick start
 
 ```sh
-alphai-tui NVDA AVGO AAPL MSFT META TSLA AMZN GOOGL BTC-USD
+alphai-tui --theme dracula NVDA AAPL MSFT
 ```
 
-The first run opens the settings screen: pick a price source and paste your
-AlphAI key (get one free at [alphai.io](https://alphai.io?utm_source=alphai-tui&utm_medium=referral), Account >
-API keys). Leave it empty if you only want quotes and charts. Your watchlist
-and options persist in the config file, so next time plain `alphai-tui` works.
+Use `↑` and `↓` to change the ticker on the chart. To keep this list
+and theme for the next run, press `s` and choose **Save and close**.
+
+For news, get a free key at [alphai.io](https://alphai.io?utm_source=alphai-tui&utm_medium=referral)
+under **Account → API keys**. Press `Enter` or click **Connect AlphAI**
+in the News panel. Paste the key into the masked field and press `Enter`
+to save just the key. `Ctrl-U` clears the field and `Esc` cancels.
+If you already set `ALPHAI_API_KEY`, news loads on startup and the
+environment key stays out of the config file.
 
 ```sh
 alphai-tui --once AAPL      # print quotes to stdout and exit (for scripts)
@@ -945,6 +952,7 @@ defaults. API keys can also come from env vars, which win over the config:
 | `↑` `↓` / `j` `k` | earnings | scroll the read |
 | `↑` `↓` / `j` `k` | calendar | select event |
 | `←` `→` / `h` `l` | news, insider, earnings | switch ticker |
+| `Enter` / `o` | split, news, insider, earnings, calendar without an AlphAI key | connect AlphAI |
 | `Enter` / `o` | news, insider | open article in browser |
 | `Enter` / `o` | earnings | open the read on alphai.io |
 | `Enter` / `o` | calendar | open macro source or the exact linked earnings read |
@@ -1250,8 +1258,8 @@ which is also what AlphAI uses. Finnhub-specific symbols like
 ## Configuration
 
 `~/.config/alphai-tui/config.toml` on Linux and macOS (`%APPDATA%` on
-Windows), created by the settings screen with mode 0600 since it can hold
-keys; `--config PATH` points at a different file. Saving the settings also
+Windows). The app creates the file with mode 0600 on Unix since it can hold
+keys. `--config PATH` points at a different file. Saving the settings also
 persists the watchlist on screen, and `a` and `d` write it straight away.
 `a`, `d` and `p` apply their one change to the file as it is on disk,
 under a lock file beside it, so several tmux panes on one config do not

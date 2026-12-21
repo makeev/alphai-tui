@@ -139,6 +139,12 @@ pub trait View: Sync {
         false
     }
 
+    /// Split only needs a key for its news strip. These views need one
+    /// for the whole body, including their list controls.
+    fn requires_alphai(&self) -> bool {
+        self.navigates_articles() || self.shows_earnings() || self.shows_calendar()
+    }
+
     fn render(&self, f: &mut Frame, area: Rect, app: &mut App);
 }
 
@@ -205,7 +211,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         rail::render(f, rail_area, app);
     }
     app.article_overlay.inline = false;
-    VIEWS[app.view_idx].render(f, body, app);
+    let view = VIEWS[app.view_idx];
+    if !app.alphai_enabled && view.requires_alphai() {
+        news::render_connect(f, body, app, view.title());
+    } else {
+        view.render(f, body, app);
+    }
     if chrome_h > 0 {
         let (line, buttons) = footer_line(app, footer);
         f.render_widget(line, footer);
@@ -346,9 +357,8 @@ fn header_line(app: &App, area: Rect) -> Header {
         }
         (spans, pills)
     };
-    // The connection status and, where it fits, the keys to the settings
-    // (where the source and the key are changed) and the help, as keycaps
-    // with their words or bare.
+    // Key presence is known before the first response. The settings and
+    // help buttons keep their space even when the status has to go.
     let source = if app.hide_source {
         format!(" {}", app.refresh_marker())
     } else {
@@ -359,12 +369,10 @@ fn header_line(app: &App, area: Rect) -> Header {
     let status = |keys: Option<bool>, with_state: bool| {
         let mut spans = Vec::new();
         let mut pills = keycap::Pills::new();
-        let named_key = keys.is_some() && !settings.is_empty();
         let state = match (with_state, app.alphai_enabled) {
             (false, _) => "",
-            (true, true) => " · alphai ✓",
-            (true, false) if named_key => " · alphai: no key",
-            (true, false) => " · alphai: no key (s)",
+            (true, true) => " · alphai: key set",
+            (true, false) => " · alphai: no key",
         };
         spans.push(Span::styled(format!("{source}{state}"), theme.subtle()));
         if let Some(words) = keys {
@@ -394,8 +402,7 @@ fn header_line(app: &App, area: Rect) -> Header {
         (false, Some(false), true),
         (true, Some(true), true),
         (true, Some(false), true),
-        (false, None, true),
-        (true, None, true),
+        (true, Some(false), false),
         (true, None, false),
     ];
     let width_of = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
@@ -436,7 +443,25 @@ fn hint_spans(app: &App) -> (Vec<Span<'static>>, keycap::Pills) {
         .iter()
         .filter_map(|(_, b)| b.action())
         .collect();
-    let hints = VIEWS[app.view_idx].hints_for(app).iter().filter(|h| {
+    const SETUP_HINTS: &[Hint] = &[
+        Hint::act(&[Action::Quit], "quit"),
+        Hint::fixed("tab/1-9", "view"),
+        Hint::act(&[Action::Settings], "settings"),
+        Hint::act(&[Action::Help], "help"),
+    ];
+    let view = VIEWS[app.view_idx];
+    let hints = if !app.alphai_enabled && view.requires_alphai() {
+        SETUP_HINTS
+    } else {
+        view.hints_for(app)
+    };
+    let hints = hints.iter().filter(|h| {
+        if !app.alphai_enabled
+            && view.id() == ViewId::Split
+            && h.actions.contains(&Action::CycleScope)
+        {
+            return false;
+        }
         // Help and settings stay whatever the header shows: help is the
         // way in, and the header may show their keys bare, wordless.
         h.actions.is_empty()
@@ -483,6 +508,7 @@ fn footer_line(app: &App, area: Rect) -> (Paragraph<'static>, Vec<(Rect, hits::B
     let mut pills = keycap::Pills::new();
     let hints = if app.prompt.open {
         match app.prompt.kind {
+            PromptKind::AlphaiKey => " enter save key · ctrl-u clear · esc cancel".to_string(),
             PromptKind::Ticker => " type a ticker · enter add · esc cancel".to_string(),
             PromptKind::Alert => {
                 " >= 150 / <= 140 · enter arm · empty clears · esc cancel".to_string()
@@ -493,6 +519,8 @@ fn footer_line(app: &App, area: Rect) -> (Paragraph<'static>, Vec<(Rect, hits::B
         }
     } else if app.ticker_search.open {
         " type to find · ↑↓ move · enter select · esc cancel".to_string()
+    } else if app.settings.open && app.settings.editing {
+        " enter apply · ctrl-u clear · esc cancel".to_string()
     } else if app.settings.open {
         // The settings form is a text input; its keys are not remappable.
         " ↑↓ move · ←→ change · enter edit/save · esc close".to_string()

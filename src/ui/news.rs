@@ -542,10 +542,69 @@ fn empty_feed_message(app: &App, scope: NewsScope, label: &str) -> String {
     }
 }
 
+/// The same invitation in Split and the full AlphAI views. Make the
+/// entire action clickable, including when Open has no bound key.
+pub(super) fn render_connect(f: &mut Frame, area: Rect, app: &mut App, title: &str) {
+    let theme = &app.theme;
+    let block = theme.panel_titled(format!(" {title} "));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.is_empty() {
+        return;
+    }
+
+    let mut spans = Vec::new();
+    if let Some(key) = keycap::key_word(app, Action::Open) {
+        keycap::push_cap(&mut spans, &mut Pills::new(), &key, None, theme);
+        spans.push(Span::raw(" "));
+    }
+    spans.push(Span::styled("Connect AlphAI", keycap::lit_style(theme)));
+    let action = Line::from(spans);
+    let mut lines = Vec::new();
+    let description = match app.view_id() {
+        ViewId::Calendar => "Upcoming earnings and US economic releases",
+        ViewId::Insider => "Insider purchases and sales from SEC Form 4",
+        ViewId::Earnings => "Quarterly results and key metrics",
+        ViewId::News => "Scored headlines and analysis for your watchlist",
+        _ => "News, SEC filings and earnings",
+    };
+    if inner.height >= 3 && description.width() <= usize::from(inner.width) {
+        lines.push(Line::from(description).bold());
+    }
+    if inner.height >= 6 {
+        lines.push(Line::from(""));
+    }
+    let offset = lines.len() as u16;
+    let width = action.width() as u16;
+    lines.push(action);
+    if inner.height >= 6 {
+        lines.push(Line::from(""));
+    }
+    let signup = if inner.width >= 32 {
+        "Get a free API key at alphai.io"
+    } else {
+        "Free key at alphai.io"
+    };
+    lines.push(Line::from(signup).style(theme.subtle()));
+    if inner.height >= 6 {
+        lines.push(Line::from("Account → API keys").style(theme.subtle()));
+    }
+    let body = super::centered(area, inner.width, lines.len() as u16);
+    let x = body.x + body.width.saturating_sub(width) / 2;
+    app.hits.buttons.push((
+        Rect::new(x, body.y + offset, width.min(body.width), 1),
+        Button::Key(Action::Open),
+    ));
+    f.render_widget(Paragraph::new(lines).centered(), body);
+}
+
 /// Compact news strip for the Split view: the freshest articles for the
 /// current scope, read only. Selection, detail pane and article opening live
 /// in the full News view.
 pub fn render_panel(f: &mut Frame, area: Rect, app: &mut App) {
+    if !app.alphai_enabled {
+        return render_connect(f, area, app, "News");
+    }
     let key = app.news_cache_key();
     let scope = app.news_scope;
     let label = scope.label(app.selected_symbol()).to_string();
@@ -553,23 +612,7 @@ pub fn render_panel(f: &mut Frame, area: Rect, app: &mut App) {
     let (block, buttons) = NewsTitle::of(app, &symbol, false).panel(area, &app.theme);
     // The strip has no cursor of its own, but its scope and score keys
     // act on its feed.
-    if app.alphai_enabled {
-        app.hits.buttons.extend(buttons);
-    }
-
-    if !app.alphai_enabled {
-        let line = Line::from(
-            " AI news needs a free AlphAI key from https://alphai.io, press s to add it",
-        )
-        .style(app.theme.subtle());
-        // The strip shares its row with the watchlist, so the hint wraps
-        // rather than losing its second half to the edge.
-        f.render_widget(
-            Paragraph::new(line).wrap(Wrap { trim: true }).block(block),
-            area,
-        );
-        return;
-    }
+    app.hits.buttons.extend(buttons);
     if render_gate(f, area, &block, app, &key) {
         return;
     }
@@ -805,13 +848,13 @@ fn head_line(app: &App, sentiment: Option<&crate::alphai::SentimentSummary>) -> 
     ]))
 }
 
-/// Renders the no-key / error / loading placeholder when there is nothing to
+/// Renders the error / loading placeholder when there is nothing to
 /// list yet. Returns true when the caller should stop.
 pub fn render_gate(f: &mut Frame, area: Rect, block: &Block, app: &App, key: &str) -> bool {
     render_gate_with(f, area, block, app, key, !app.feeds.contains_key(key))
 }
 
-/// The same three states for a surface that is not a feed: `missing` says
+/// The same states for a surface that is not a feed: `missing` says
 /// whether its payload has landed yet.
 pub fn render_gate_with(
     f: &mut Frame,
@@ -821,18 +864,6 @@ pub fn render_gate_with(
     key: &str,
     missing: bool,
 ) -> bool {
-    if !app.alphai_enabled {
-        let lines = vec![
-            Line::from(""),
-            Line::from("  This view shows AI-scored data from the AlphAI API.").bold(),
-            Line::from(""),
-            Line::from("  1. Get a free API key at https://alphai.io (Account -> API keys)"),
-            Line::from("     Free tier: 20 requests/min, 100/day. No card needed."),
-            Line::from("  2. Press s and paste the key in Settings."),
-        ];
-        f.render_widget(Paragraph::new(lines).block(block.clone()), area);
-        return true;
-    }
     if let Some(err) = app.alphai_errors.get(key) {
         let lines = vec![
             Line::from(""),

@@ -87,7 +87,6 @@ fn empty_app_with_cmds(
         ui: UiDefaults::default(),
         keymap: crate::keymap::Keymap::default(),
         alphai_enabled: true,
-        first_run: false,
         config_error: None,
         source_fallback: true,
     });
@@ -1921,13 +1920,23 @@ fn split_view_combines_table_chart_and_news() {
 }
 
 #[test]
-fn split_view_news_panel_without_key_shows_one_line_hint() {
+fn split_without_a_key_keeps_the_chart_and_watchlist_visible() {
     let mut app = fake_app();
     app.alphai_enabled = false;
     app.view_idx = ui::view_index(ui::ViewId::Split);
-    let screen = render(&mut app);
-    assert!(screen.contains("alphai.io"), "screen:\n{screen}");
-    assert!(screen.contains("press s"), "screen:\n{screen}");
+    for (width, height) in [(80, 24), (110, 32), (160, 45)] {
+        let screen = render_sized(&mut app, width, height);
+        assert!(
+            screen.contains("Watchlist") && has_candles(&screen),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("alphai.io") && screen.contains("Connect AlphAI"),
+            "{screen}"
+        );
+    }
+    press(&mut app, KeyCode::Char('s'));
+    assert!(app.settings.open && !app.settings.editing && app.settings.cursor == 0);
 }
 
 #[test]
@@ -4082,7 +4091,6 @@ fn config_defaults_seed_startup_state() {
         },
         keymap: crate::keymap::Keymap::default(),
         alphai_enabled: false,
-        first_run: false,
         config_error: None,
         source_fallback: true,
     });
@@ -4622,46 +4630,98 @@ fn settings_overlay_masks_keys() {
         !screen.contains("alpaca-secret-abcd9876"),
         "raw alpaca secret leaked to screen:\n{screen}"
     );
+    app.settings.cursor = settings_rows()
+        .iter()
+        .position(|row| matches!(row, SettingsRow::Key(field) if field.config_name == "alphai"))
+        .unwrap();
+    press(&mut app, KeyCode::Enter);
+    let screen = render(&mut app);
+    assert!(screen.contains("••••▏") && !screen.contains("ak_live_"));
+    app.handle_key(KeyEvent::new(
+        KeyCode::Char('u'),
+        crossterm::event::KeyModifiers::CONTROL,
+    ));
+    assert!(app.settings.input.is_empty());
+    press(&mut app, KeyCode::Char('x'));
+    press(&mut app, KeyCode::Esc);
+    assert!(app.settings.input.is_empty());
+    assert_eq!(app.settings.key_values["alphai"], "ak_live_abcdefgh1234");
 }
 
 #[test]
-fn first_run_opens_settings_with_welcome() {
-    let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    let (alphai_tx, _alphai_rx) = tokio::sync::mpsc::unbounded_channel();
-    let source = make_source("yahoo", &Config::default()).unwrap();
-    let mut app = App::new(AppInit {
-        positions: Vec::new(),
-        shared_symbols: Arc::new(RwLock::new(vec!["AAPL".into()])),
-        symbols: vec!["AAPL".into()],
-        sessions: Sessions::Regular,
-        source: Arc::new(RwLock::new(source)),
-        source_name: "yahoo",
-        range: Range::D1,
-        interval: Interval::M5,
-        params: Arc::new(RwLock::new((Range::D1, Interval::M5, Sessions::Regular))),
-        every: Arc::new(RwLock::new(std::time::Duration::from_secs(15))),
-        rx,
-        refresh: Arc::new(Notify::new()),
-        alphai_tx,
-        config: Config::default(),
-        config_path: None,
-        theme: Theme::default(),
-        theme_name: crate::theme::DEFAULT_PRESET,
-        chart: ChartDefaults::default(),
-        ui: UiDefaults::default(),
-        keymap: crate::keymap::Keymap::default(),
-        alphai_enabled: false,
-        first_run: true,
-        config_error: None,
-        source_fallback: true,
-    });
-    assert!(app.settings.open);
+fn first_run_with_a_key_goes_straight_to_the_split_feed() {
+    let (mut app, mut cmds) = empty_app_with_cmds(vec!["AAPL".into()]);
+    assert_eq!(app.view_id(), ui::ViewId::Split);
+    assert!(!app.settings.open && !app.prompt.open);
+    assert!(!render(&mut app).contains("Connect AlphAI"));
+    cache_empty_calendar(&mut app);
+    app.ensure_alphai_data();
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchNews {
+        symbol: Some(s), ..
+    }) if s == "AAPL"));
+    assert!(cmds.try_recv().is_err());
+}
+
+#[test]
+fn connecting_saves_just_the_masked_key_and_waits_for_the_worker() {
+    let (mut app, mut cmds) = empty_app_with_cmds(vec!["NVDA".into()]);
+    app.alphai_enabled = false;
+    let dir = std::env::temp_dir().join(format!("alphai-tui-connect-{}", std::process::id()));
+    let path = dir.join("config.toml");
+    let _ = std::fs::remove_dir_all(&dir);
+    app.config_path = Some(path.clone());
+    app.ensure_alphai_data();
+    assert!(!path.exists() && cmds.try_recv().is_err());
+
+    press(&mut app, KeyCode::Enter);
+    assert!(app.prompt.open && !app.settings.open);
+    press(&mut app, KeyCode::Enter);
+    assert!(app.prompt.error.is_some());
+    let key = "test-private-value".repeat(5);
+    for c in key.chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    let screen = render_sized(&mut app, 80, 24);
+    assert!(screen.contains("••••▏") && !screen.contains("test-private"));
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.prompt.open && app.prompt.input.is_empty());
+    assert!(!path.exists() && cmds.try_recv().is_err());
+
+    press(&mut app, KeyCode::Enter);
+    for c in format!(" {key} ").chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    assert!(app.alphai_enabled && !app.prompt.open && app.prompt.input.is_empty());
+    let saved = crate::config::load_from(&path).unwrap().unwrap();
+    assert_eq!(saved.keys["alphai"], key);
+    assert_eq!(saved, app.config);
+    assert!(saved.watchlist.is_empty());
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::SetKey(Some(k))) if k == key));
+    app.ensure_alphai_data();
+    assert!(cmds.try_recv().is_err());
+    app.apply_alphai(alphai::Event::KeyChanged);
+    cache_empty_calendar(&mut app);
+    app.ensure_alphai_data();
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchNews {
+        symbol: Some(s), ..
+    }) if s == "NVDA"));
+    assert!(cmds.try_recv().is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn failed_key_save_keeps_the_prompt_open_and_the_api_off() {
+    let (mut app, mut cmds) = empty_app_with_cmds(vec!["AAPL".into()]);
+    app.alphai_enabled = false;
+    assert!(app.config_path.is_none());
+    press(&mut app, KeyCode::Enter);
+    app.prompt.input = "private-input".into();
+    press(&mut app, KeyCode::Enter);
     let screen = render(&mut app);
-    assert!(
-        screen.contains("Welcome to alphai-tui"),
-        "screen:\n{screen}"
-    );
-    assert!(screen.contains("https://alphai.io"), "screen:\n{screen}");
+    assert!(!screen.contains("private-input") && screen.contains("No config directory"));
+    assert!(app.prompt.open && !app.alphai_enabled && app.config.keys.is_empty());
+    assert!(cmds.try_recv().is_err());
 }
 
 /// The pre/after hours row says what its choice comes to under the source
@@ -6489,7 +6549,7 @@ fn edits_that_missed_a_broken_config_land_once_it_is_fixed() {
 
 /// The stderr warning about such a file is behind the TUI until it exits,
 /// and a session without its keys or watchlist would read as a lost
-/// config, so the footer says it at startup. It is no first run either.
+/// config, so the footer says it at startup.
 #[test]
 fn a_config_that_did_not_load_is_named_at_startup() {
     let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -6517,7 +6577,6 @@ fn a_config_that_did_not_load_is_named_at_startup() {
         ui: UiDefaults::default(),
         keymap: crate::keymap::Keymap::default(),
         alphai_enabled: false,
-        first_run: false,
         config_error: Some("TOML parse error at line 1, column 9".into()),
         source_fallback: true,
     });
