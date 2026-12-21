@@ -2048,6 +2048,15 @@ pub fn short_metric(value: &str) -> String {
     ] {
         out = out.replace(long, short);
     }
+    // A scale follows the figure, including a loss in parentheses.
+    // Leave rates like "$18 per thousand" and fractions in thousandths alone.
+    if let Some(figure) = out.strip_suffix(" thousand")
+        && figure
+            .trim_end_matches(')')
+            .ends_with(|c: char| c.is_ascii_digit())
+    {
+        return format!("{figure}K");
+    }
     out
 }
 
@@ -2955,6 +2964,10 @@ mod tests {
     /// filing's own.
     #[test]
     fn short_metric_shortens_units_without_rounding() {
+        assert_eq!(short_metric("$123,456,789 thousand"), "$123,456,789K");
+        assert_eq!(short_metric("$(12,345) thousand"), "$(12,345)K");
+        assert_eq!(short_metric("12 thousandths"), "12 thousandths");
+        assert_eq!(short_metric("$18 per thousand"), "$18 per thousand");
         assert_eq!(short_metric("$96,221 million"), "$96,221M");
         assert_eq!(short_metric("NT$1,270.38 billion"), "NT$1,270.38B");
         assert_eq!(short_metric("$2.46 per diluted share"), "$2.46");

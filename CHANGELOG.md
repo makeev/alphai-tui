@@ -5,6 +5,15 @@ the crates.io releases; from 0.7.0 on each one is also a git tag and a
 GitHub release with prebuilt binaries. The Homebrew tap, the AUR and the
 apt repository joined later, and carry every version since.
 
+## 0.46.2 - 2026-12-21
+
+- Split, News, Chart, Insider and Earnings now follow the holding selected
+  in Portfolio, even if it is outside your watchlist. The watchlist stays
+  intact, and pressing `d` on that holding leaves other tickers alone.
+- Earnings keeps the full figure and its unit. For example, the table
+  shows `$123,456,789 thousand` as `$123,456,789K`. A `↓` points to a
+  value below the row if it still needs more room.
+
 ## 0.46.1 - 2026-12-12
 
 - Fixed inflated or missing percentages in Portfolio and Summary when

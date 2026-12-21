@@ -609,6 +609,14 @@ fn d_removes_the_selected_ticker_but_never_the_last_one() {
 }
 
 #[test]
+fn removal_prefers_the_actual_cursor_when_a_ticker_occurs_twice() {
+    let mut app = empty_app(vec!["AAPL".into(), "MSFT".into(), "AAPL".into()]);
+    app.selected = 2;
+    press(&mut app, KeyCode::Char('d'));
+    assert_eq!(app.symbols, ["AAPL", "MSFT"]);
+}
+
+#[test]
 fn escape_closes_the_prompt_without_adding() {
     let mut app = fake_app();
     press(&mut app, KeyCode::Char('a'));
@@ -5841,6 +5849,93 @@ fn the_portfolio_cursor_pulls_the_watchlist_cursor_along() {
     press(&mut app, KeyCode::Up);
     assert_eq!(app.portfolio_selected, 0);
     assert_eq!(app.selected_symbol(), "AAPL");
+}
+
+#[test]
+fn portfolio_focus_drives_the_visible_ticker_and_its_requests() {
+    let (mut app, mut cmds) = empty_app_with_cmds(vec!["AAPL".into(), "MSFT".into()]);
+    app.positions = held_app().positions;
+    app.positions.push(Position {
+        symbol: "AMD".into(),
+        qty: 6.0,
+        avg_price: 90.0,
+    });
+    cache_empty_calendar(&mut app);
+    press(&mut app, KeyCode::Char('8'));
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(app.focused_symbol(), "AMD");
+    press(&mut app, KeyCode::Char('2'));
+    assert_eq!(app.news_cache_key(), "AMD");
+    app.ensure_alphai_data();
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchNews {
+        symbol: Some(s), ..
+    }) if s == "AMD"));
+    press(&mut app, KeyCode::Char('5'));
+    app.ensure_alphai_data();
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchInsider {
+        symbol, ..
+    }) if symbol == "AMD"));
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.earnings_symbol(), "AMD");
+    app.ensure_alphai_data();
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchEarnings {
+        symbol, cache_symbol
+    }) if symbol == "AMD" && cache_symbol == "AMD"));
+    press(&mut app, KeyCode::Char('4'));
+    assert_eq!(app.selected_symbol(), "AMD");
+    press(&mut app, KeyCode::Char('d'));
+    assert_eq!(app.symbols, ["AAPL", "MSFT"]);
+    assert!(app.config.watchlist.is_empty());
+    press(&mut app, KeyCode::Down);
+    assert_eq!(app.selected_symbol(), "MSFT");
+    assert!(cmds.try_recv().is_err());
+}
+
+#[test]
+fn portfolio_focus_takes_the_first_row_without_a_cursor_move() {
+    for symbol in ["MSFT", "AMD"] {
+        for key in ['1', '2', '4', '5', '6'] {
+            let mut app = fake_app();
+            app.positions = vec![Position {
+                symbol: symbol.into(),
+                qty: 1.0,
+                avg_price: 100.0,
+            }];
+            press(&mut app, KeyCode::Char('8'));
+            press(&mut app, KeyCode::Char(key));
+            assert_eq!(app.focused_symbol(), symbol, "view {key}");
+            press(&mut app, KeyCode::Char('3'));
+            assert_eq!(
+                app.selected_symbol(),
+                if symbol == "AMD" { "AAPL" } else { "MSFT" }
+            );
+        }
+    }
+}
+
+#[test]
+fn portfolio_focus_ends_on_explicit_selection_or_closing_a_holding() {
+    let mut app = held_app();
+    app.positions[0].symbol = "AMD".into();
+    press(&mut app, KeyCode::Char('8'));
+    press(&mut app, KeyCode::Char('d'));
+    assert_eq!(app.symbols, ["AAPL", "MSFT"], "no unrelated removal");
+    press(&mut app, KeyCode::Char('6'));
+    assert_eq!(app.earnings_symbol(), "AMD");
+    // Choose the watchlist row at the remembered index.
+    press(&mut app, KeyCode::Char('/'));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.earnings_symbol(), "AAPL");
+    press(&mut app, KeyCode::Char('8'));
+    press(&mut app, KeyCode::Char('2'));
+    press(&mut app, KeyCode::Char('p'));
+    assert_eq!(app.prompt.target, "AMD");
+    app.prompt.input.clear();
+    press(&mut app, KeyCode::Enter);
+    assert!(app.position("AMD").is_none());
+    assert_eq!(app.news_cache_key(), "AAPL");
+    assert_eq!(app.polled_symbols(), ["AAPL", "MSFT"]);
 }
 
 /// Holdings off the watchlist are polled too: a row that cannot be priced

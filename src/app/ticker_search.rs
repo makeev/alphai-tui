@@ -78,23 +78,7 @@ impl App {
             KeyCode::Esc => self.ticker_search = TickerSearch::default(),
             KeyCode::Enter => {
                 if let Some(cursor) = cursor {
-                    let idx = matches[cursor];
-                    if idx != self.selected {
-                        self.select_symbol(idx);
-                    }
-                    // Portfolio owns a separate cursor. Keep its holding
-                    // under the rail, or open the chart for an unheld ticker.
-                    if self.view_id() == crate::ui::ViewId::Portfolio {
-                        if let Some(position) = self
-                            .positions
-                            .iter()
-                            .position(|p| p.symbol == self.symbols[idx])
-                        {
-                            self.portfolio_selected = position;
-                        } else {
-                            self.switch_view(crate::ui::view_index(crate::ui::ViewId::Chart));
-                        }
-                    }
+                    self.choose_watchlist_row(matches[cursor]);
                     self.ticker_search = TickerSearch::default();
                 }
             }

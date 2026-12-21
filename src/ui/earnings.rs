@@ -13,6 +13,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use unicode_width::UnicodeWidthStr;
 
 use crate::alphai::{
     self, CalendarEvent, EarningsRead, KeyMetric, TickerEarnings, short_metric, signed_change,
@@ -40,7 +41,7 @@ const PROSE_MAX: usize = 96;
 /// it (see `metric_columns`).
 const NAME_MIN: usize = 18;
 
-/// Widest a figure column grows; a longer value is ellipsized, not carried.
+/// Wider figures appear below their row, labelled with the column header.
 const CELL_MAX: usize = 16;
 
 /// Caps on the long lists, so a filing with fifty concerns cannot bury the
@@ -563,6 +564,7 @@ pub struct Cols {
 
 /// Headers of the figure columns, in render order.
 const CELL_HEADERS: [&str; 5] = ["value", "prior Q", "prior Y", "q/q", "y/y"];
+const METRICS_HEADER: &str = "Key metrics";
 
 /// The printable cells of one metric, in the same order as `CELL_HEADERS`.
 fn metric_cells(m: &KeyMetric) -> [String; 5] {
@@ -589,13 +591,15 @@ fn metric_cells(m: &KeyMetric) -> [String; 5] {
 
 pub fn metric_columns(metrics: &[KeyMetric], inner: usize) -> Cols {
     let rows: Vec<[String; 5]> = metrics.iter().map(metric_cells).collect();
+    // Even in a tiny pane, reserve one cell for the name and two for the gap.
+    let cap = inner.saturating_sub(3).clamp(1, CELL_MAX);
     let mut cells = [0usize; 5];
     for (i, w) in cells.iter_mut().enumerate() {
-        let longest = rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0);
+        let longest = rows.iter().map(|r| r[i].width()).max().unwrap_or(0);
         *w = if longest == 0 {
             0
         } else {
-            longest.max(CELL_HEADERS[i].len()).min(CELL_MAX)
+            longest.max(CELL_HEADERS[i].len()).min(cap)
         };
     }
     // The name column is sized to the longest name, not to the pane: a wide
@@ -606,7 +610,7 @@ pub fn metric_columns(metrics: &[KeyMetric], inner: usize) -> Cols {
     // never the value itself.
     let longest_name = metrics
         .iter()
-        .map(|m| m.name.chars().count())
+        .map(|m| m.name.width())
         .max()
         .unwrap_or(NAME_MIN)
         .max(CELL_HEADERS[0].len());
@@ -615,7 +619,7 @@ pub fn metric_columns(metrics: &[KeyMetric], inner: usize) -> Cols {
         let used: usize = cells.iter().filter(|w| **w > 0).map(|w| w + 2).sum();
         let room = inner.saturating_sub(used);
         if room >= longest_name {
-            break longest_name;
+            break longest_name.max(METRICS_HEADER.len()).min(room);
         }
         if room >= NAME_MIN {
             break room;
@@ -648,9 +652,14 @@ fn metric_lines(metrics: &[KeyMetric], width: usize, theme: &Theme) -> Vec<Line<
         .map(|(i, w)| (i, *w))
         .collect();
 
-    let mut header = format!("{pad}{:<w$}", "Key metrics", w = cols.name);
+    let heading = if cols.name < METRICS_HEADER.len() {
+        "Metric"
+    } else {
+        METRICS_HEADER
+    };
+    let mut header = format!("{pad}{:<w$}", ellipsize(heading, cols.name), w = cols.name);
     for (i, w) in &shown {
-        header.push_str(&format!("  {:>w$}", CELL_HEADERS[*i], w = w));
+        header.push_str(&format!("  {:>w$}", ellipsize(CELL_HEADERS[*i], *w), w = w));
     }
     lines.push(Line::from(Span::styled(
         header,
@@ -682,14 +691,36 @@ fn metric_lines(metrics: &[KeyMetric], width: usize, theme: &Theme) -> Vec<Line<
         let cells = metric_cells(m);
         let name = ellipsize(&m.name, cols.name);
         let mut figures = String::new();
-        for (i, w) in &shown {
-            figures.push_str(&format!("  {:>w$}", ellipsize(&cells[*i], *w), w = w));
+        let mut overflow = Vec::new();
+        for &(i, w) in &shown {
+            let mut figure = cells[i].as_str();
+            if figure.width() > w {
+                // A clipped figure can lose its scale, sign or decimal part.
+                // Keep the other columns aligned and give this one a full line.
+                overflow.push((CELL_HEADERS[i], figure));
+                figure = "↓";
+            }
+            figures.push_str(&" ".repeat(2 + w - figure.width()));
+            figures.push_str(figure);
         }
         lines.push(Line::from(vec![
             Span::styled(format!("{pad}{name}"), style),
-            Span::styled(leader(name.chars().count(), cols.name), theme.subtle()),
+            Span::styled(leader(name.width(), cols.name), theme.subtle()),
             Span::styled(figures, style),
         ]));
+        for (label, figure) in overflow {
+            let text = format!("{label}  {figure}");
+            let indent = "    ";
+            let room = width.saturating_sub(indent.len());
+            if text.width() <= room {
+                lines.push(prefixed(&text, indent, Some(style)));
+            } else {
+                for mut line in super::wrap_text(&text, room as u16, style) {
+                    line.spans.insert(0, Span::raw(indent));
+                    lines.push(line);
+                }
+            }
+        }
     }
     lines
 }
@@ -881,5 +912,63 @@ fn calendar_banner(app: &App) -> Option<String> {
             target.event.report_date,
             target.event.session_label()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn earnings_metrics_keep_thousands_and_comparisons_in_the_row() {
+        let metrics = [KeyMetric {
+            name: "Revenue".into(),
+            value: "$123,456,789 thousand".into(),
+            prior_year: Some("$98,765,432 thousand".into()),
+            prior_quarter: Some("$115,844 million".into()),
+            ..Default::default()
+        }];
+        for width in [78, 108, 158] {
+            let lines = metric_lines(&metrics, width, &Theme::default());
+            let row = lines.last().unwrap().to_string();
+            assert!(
+                row.contains("$123,456,789K  $115,844M  $98,765,432K"),
+                "{row}"
+            );
+            assert!(lines.iter().all(|line| line.width() <= width));
+        }
+    }
+
+    #[test]
+    fn earnings_metrics_preserve_oversized_figures_with_their_period() {
+        let metrics = [KeyMetric {
+            name: "Revenue".into(),
+            value: "NT$123,456,789.01 thousand".into(),
+            prior_year: Some("NT$112,345,678.90 thousand".into()),
+            ..Default::default()
+        }];
+        for width in [48, 78, 158] {
+            let lines = metric_lines(&metrics, width, &Theme::default());
+            let text = lines
+                .iter()
+                .map(Line::to_string)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(text.contains("value  NT$123,456,789.01K"), "{text}");
+            assert!(text.contains("prior Y  NT$112,345,678.90K"), "{text}");
+            assert!(lines.iter().all(|line| line.width() <= width), "{text}");
+        }
+
+        // A single unbroken number can be wider than a tmux pane.
+        for width in [16, 20, 24] {
+            let lines = metric_lines(&metrics, width, &Theme::default());
+            let text = lines.iter().map(Line::to_string).collect::<String>();
+            assert!(text.contains('↓'), "{text}");
+            assert!(
+                text.replace(' ', "").contains("NT$123,456,789.01K"),
+                "{text}"
+            );
+            assert!(lines.iter().all(|line| line.width() <= width), "{text}");
+        }
     }
 }

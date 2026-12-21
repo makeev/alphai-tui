@@ -340,6 +340,9 @@ fn the_chart_legend_names_the_session_shade() {
     use crate::domain::PriceFeed;
     let mut app = empty_app(vec!["AAPL".into()]);
     app.view_idx = ui::view_index(ui::ViewId::Chart);
+    // The live session badge can also say " pre " while this test runs.
+    // Only the chart legend has a color swatch next to that label.
+    app.show_rail = false;
     app.sessions = Sessions::Extended;
     app.interval = Interval::M5;
     app.show_news_markers = false;

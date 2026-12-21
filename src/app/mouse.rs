@@ -101,7 +101,7 @@ impl App {
         }
         if let Some((kind, _)) = self.hits.list_at(pos) {
             return match kind {
-                ListKind::Watchlist => self.wheel_watchlist(dir),
+                ListKind::Watchlist => self.move_watchlist(dir.into()),
                 ListKind::Feed => {
                     // Within the loaded rows only: paging stays on the key.
                     let len = self.visible_articles().map_or(0, <[_]>::len);
@@ -131,7 +131,7 @@ impl App {
             };
         }
         if self.hits.card_at(pos).is_some() {
-            return self.wheel_watchlist(dir);
+            return self.move_watchlist(dir.into());
         }
         false
     }
@@ -161,15 +161,6 @@ impl App {
             Button::SummaryLayout(layout) => self.summary_layout = layout,
             Button::SummaryOrder(order) => self.summary_order = order,
         }
-    }
-
-    fn wheel_watchlist(&mut self, dir: i16) -> bool {
-        let next = step(self.selected, dir, self.symbols.len().saturating_sub(1));
-        if next == self.selected {
-            return false;
-        }
-        self.select_symbol(next);
-        true
     }
 
     fn click(&mut self, pos: Position) -> bool {
@@ -236,9 +227,7 @@ impl App {
             .or_else(|| self.hits.card_at(pos))
             .filter(|&idx| idx < self.symbols.len())
         {
-            if idx != self.selected || self.earnings_target.is_some() {
-                self.select_symbol(idx);
-            }
+            self.choose_watchlist_row(idx);
             return true;
         }
         let Some((kind, row)) = self.hits.list_at(pos) else {
@@ -249,9 +238,7 @@ impl App {
                 if row >= self.symbols.len() {
                     return false;
                 }
-                if row != self.selected {
-                    self.select_symbol(row);
-                }
+                self.choose_watchlist_row(row);
                 true
             }
             ListKind::Feed => {

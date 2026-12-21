@@ -291,7 +291,7 @@ pub fn render_table(f: &mut Frame, area: Rect, app: &mut App) {
         .row_highlight_style(app.theme.selected())
         .highlight_symbol("▶ ");
 
-    app.table_state.select(Some(app.selected));
+    app.table_state.select(app.watchlist_cursor());
     f.render_stateful_widget(table, area, &mut app.table_state);
     // After the render: the table scrolls to keep the cursor visible, and
     // the offset says which row it put first.

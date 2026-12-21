@@ -675,7 +675,7 @@ impl App {
         {
             return;
         }
-        if !self.symbols.is_empty() {
+        if !self.selected_symbol().is_empty() {
             self.ensure_feed_data();
         }
         self.ensure_earnings_data();

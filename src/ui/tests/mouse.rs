@@ -199,6 +199,37 @@ fn summary_cards_and_portfolio_rows_select_on_click() {
 }
 
 #[test]
+fn portfolio_focus_follows_a_click_on_a_rail_ticker() {
+    let mut app = held_app();
+    press(&mut app, KeyCode::Char('8'));
+    draw(&mut app, 220, 40);
+    let (peer, idx) = app.hits.peers[0];
+    assert_eq!(idx, 1);
+    assert!(click(&mut app, peer.x, peer.y));
+    assert_eq!(app.focused_symbol(), "MSFT");
+    press(&mut app, KeyCode::Char('2'));
+    assert_eq!(app.news_cache_key(), "MSFT");
+}
+
+#[test]
+fn portfolio_focus_survives_a_tab_click_until_a_watchlist_row_is_picked() {
+    let mut app = held_app();
+    app.positions[1].symbol = "AMD".into();
+    press(&mut app, KeyCode::Char('8'));
+    draw(&mut app, 120, 40);
+    let rows = list(&app, ListKind::Portfolio);
+    assert!(click(&mut app, rows.area.x + 3, rows.area.y + 1));
+    let (pill, _) = app.hits.pills[ui::view_index(ui::ViewId::Split)];
+    assert!(click(&mut app, pill.x + 1, pill.y));
+    draw(&mut app, 120, 40);
+    assert_eq!(app.news_cache_key(), "AMD");
+    assert_eq!(app.table_state.selected(), None);
+    let watch = list(&app, ListKind::Watchlist);
+    assert!(click(&mut app, watch.area.x + 3, watch.area.y));
+    assert_eq!(app.selected_symbol(), "AAPL");
+}
+
+#[test]
 fn reading_overlays_scroll_with_the_wheel_and_close_on_a_click_outside() {
     let mut app = fake_app();
     press(&mut app, KeyCode::Char('?'));

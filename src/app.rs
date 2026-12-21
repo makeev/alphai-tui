@@ -466,7 +466,10 @@ pub struct App {
     /// as switching source. Errors have their own place; this is for
     /// actions, and it fades.
     pub notice: Option<(String, Instant)>,
+    /// The watchlist cursor stays in place while a ticker view follows a
+    /// holding that has no row in the watchlist.
     pub selected: usize,
+    off_watchlist: Option<String>,
     pub view_idx: usize,
     pub source_name: &'static str,
     /// `--hide-source`: the provider's name stays off the screen (header,
@@ -682,6 +685,7 @@ impl App {
             fallback_exhausted: false,
             notice: None,
             selected: 0,
+            off_watchlist: None,
             view_idx: init.ui.view_idx,
             source_name: init.source_name,
             hide_source: false,
@@ -782,7 +786,23 @@ impl App {
     }
 
     pub fn selected_symbol(&self) -> &str {
-        self.symbols.get(self.selected).map_or("", String::as_str)
+        self.off_watchlist
+            .as_deref()
+            .or_else(|| self.symbols.get(self.selected).map(String::as_str))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn watchlist_cursor(&self) -> Option<usize> {
+        self.off_watchlist.is_none().then_some(self.selected)
+    }
+
+    fn watchlist_index(&self, symbol: &str) -> Option<usize> {
+        // A command-line watchlist can contain the same ticker twice.
+        if self.symbols.get(self.selected).is_some_and(|s| s == symbol) {
+            Some(self.selected)
+        } else {
+            self.symbols.iter().position(|s| s == symbol)
+        }
     }
 
     /// Puts one ticker's last-good rows on screen before the first poll
@@ -1201,9 +1221,8 @@ impl App {
                     self.request_more_articles();
                 }
             }
-            Action::Left if lr_ticker => self.select_symbol(self.selected.saturating_sub(1)),
-            Action::Right if lr_ticker && !self.symbols.is_empty() => {
-                self.select_symbol((self.selected + 1).min(self.symbols.len() - 1))
+            Action::Left | Action::Right if lr_ticker => {
+                self.move_watchlist(if action == Action::Left { -1 } else { 1 });
             }
             // The earnings body is a document: up/down scroll it, and these
             // arms must stay above the unguarded ones at the end of the
@@ -1294,9 +1313,8 @@ impl App {
             Action::PrevTheme => self.cycle_theme(-1),
             Action::Up if self.view_id() == ui::ViewId::Portfolio => self.move_portfolio(-1),
             Action::Down if self.view_id() == ui::ViewId::Portfolio => self.move_portfolio(1),
-            Action::Up => self.selected = self.selected.saturating_sub(1),
-            Action::Down => {
-                self.selected = (self.selected + 1).min(self.symbols.len().saturating_sub(1))
+            Action::Up | Action::Down => {
+                self.move_watchlist(if action == Action::Up { -1 } else { 1 });
             }
             _ => {}
         }
@@ -1444,9 +1462,7 @@ impl App {
     }
 
     /// Moves the portfolio cursor, and the watchlist cursor with it when
-    /// the row's ticker is on the watchlist: the rail sits above every
-    /// view and would otherwise quote a different ticker than the row the
-    /// cursor is on.
+    /// the row's ticker is on the watchlist.
     fn move_portfolio(&mut self, dir: isize) {
         if self.positions.is_empty() {
             return;
@@ -1454,9 +1470,18 @@ impl App {
         let last = self.positions.len() as isize - 1;
         let next = (self.portfolio_selected as isize + dir).clamp(0, last) as usize;
         self.portfolio_selected = next;
-        let symbol = self.positions[next].symbol.clone();
-        if let Some(at) = self.symbols.iter().position(|s| *s == symbol) {
+        self.follow_portfolio_row();
+    }
+
+    fn follow_portfolio_row(&mut self) {
+        let Some(p) = self.positions.get(self.portfolio_selected) else {
+            return;
+        };
+        if let Some(at) = self.watchlist_index(&p.symbol) {
             self.select_symbol(at);
+        } else {
+            self.off_watchlist = Some(p.symbol.clone());
+            self.reset_ticker_state();
         }
     }
 
@@ -1485,6 +1510,9 @@ impl App {
             }
             portfolio::Entry::Clear { symbol } => {
                 self.positions.retain(|p| p.symbol != symbol);
+                if self.off_watchlist.as_ref() == Some(&symbol) {
+                    self.select_symbol(self.selected);
+                }
                 self.save_edit(config::Edit::Clear(symbol))
             }
         };
@@ -1573,7 +1601,11 @@ impl App {
         if self.symbols.len() < 2 {
             return;
         }
-        let gone = self.symbols.remove(self.selected);
+        // Never remove the row behind an off-watchlist holding.
+        let Some(idx) = self.watchlist_index(&self.focused_symbol()) else {
+            return;
+        };
+        let gone = self.symbols.remove(idx);
         self.sync_shared_symbols();
         self.persist_watchlist(config::Edit::Unwatch(gone.clone()));
         // Prices are cheap to fetch again; the AlphAI feeds are not, so
@@ -1589,15 +1621,55 @@ impl App {
             self.from_cache.remove(&gone);
             self.quote_fetched.remove(&gone);
         }
-        self.select_symbol(self.selected.min(self.symbols.len() - 1));
+        self.select_symbol(idx.min(self.symbols.len() - 1));
+    }
+
+    /// Search results and clicks on rail tickers make an explicit choice.
+    /// In Portfolio, show the matching holding or chart an unheld ticker.
+    fn choose_watchlist_row(&mut self, idx: usize) {
+        if self.view_id() == ui::ViewId::Portfolio {
+            if let Some(position) = self
+                .positions
+                .iter()
+                .position(|p| p.symbol == self.symbols[idx])
+            {
+                self.portfolio_selected = position;
+            } else {
+                self.switch_view(ui::view_index(ui::ViewId::Chart));
+            }
+        }
+        if self.watchlist_cursor() != Some(idx) || self.earnings_target.is_some() {
+            self.select_symbol(idx);
+        }
+    }
+
+    /// The first step from a portfolio-only ticker returns to the last
+    /// watchlist row. Further steps walk the list as usual.
+    fn move_watchlist(&mut self, dir: isize) -> bool {
+        let Some(last) = self.symbols.len().checked_sub(1) else {
+            return false;
+        };
+        let next = self
+            .watchlist_cursor()
+            .map_or(self.selected, |i| i.saturating_add_signed(dir).min(last));
+        if self.watchlist_cursor() == Some(next) && self.earnings_target.is_none() {
+            return false;
+        }
+        self.select_symbol(next);
+        true
     }
 
     /// Moves the watchlist cursor. Everything scoped to the selected
     /// ticker starts over, or the new ticker's feed would open at the old
     /// one's scroll position.
     fn select_symbol(&mut self, idx: usize) {
-        self.earnings_target = None;
         self.selected = idx;
+        self.off_watchlist = None;
+        self.reset_ticker_state();
+    }
+
+    fn reset_ticker_state(&mut self) {
+        self.earnings_target = None;
         self.news_selected = 0;
         self.card_scroll = 0;
         self.earnings_scroll = 0;
@@ -1724,8 +1796,21 @@ impl App {
     }
 
     fn switch_view(&mut self, idx: usize) {
+        use ui::ViewId;
+
         self.earnings_target = None;
         if idx != self.view_idx {
+            if matches!(
+                ui::VIEWS[idx].id(),
+                ViewId::Table | ViewId::Summary | ViewId::Calendar | ViewId::Portfolio
+            ) {
+                if self.off_watchlist.is_some() {
+                    self.select_symbol(self.selected);
+                }
+            } else if self.view_id() == ViewId::Portfolio {
+                // The initial row counts too, even without a cursor move.
+                self.follow_portfolio_row();
+            }
             self.view_idx = idx;
             self.news_selected = 0;
             self.card_scroll = 0;

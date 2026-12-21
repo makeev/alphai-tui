@@ -358,6 +358,10 @@ the filing wrote it, units shortened and nothing rounded into a new number.
 American and foreign filings both (an 8-K item 2.02, or a foreign private
 issuer's 6-K with its half years and its own currency).
 
+The table uses K for thousands, M for millions and B for billions.
+If a figure still exceeds its column width, a `↓` points to the full
+value below the row, labelled with its column heading.
+
 When the release also announced something else, a buyback, a dividend or a
 change to the outlook, the read lists it under **Also in this release**,
 taken from the filing's row in the news or events feed already loaded.
@@ -418,6 +422,12 @@ every row has a price, and a row still waiting for its first one says so
 instead of counting as zero. The same numbers turn up as two extra columns
 in the Table view and as a zone in the quote rail, but only for the
 tickers you actually hold.
+
+Select a holding and switch to Split, News, Chart, Insider or Earnings
+to follow that ticker across those views. A holding outside the watchlist
+stays off the list. In Split, no watchlist row is highlighted while you
+follow it. The first ticker arrow returns to your previous watchlist row.
+Pressing `d` on a holding outside the watchlist leaves the list unchanged.
 
 Holdings use the premarket or after-hours price when the source reports
 one, falling back to the regular quote otherwise. This applies to `Last`,
