@@ -26,17 +26,19 @@ SEC filings, earnings and a calendar.
 
 ## Quick start
 
-**Homebrew** (macOS and Linux) · [Windows, apt, AUR, Cargo and binary downloads](#install)
+**Install with Homebrew** (macOS and Linux) · [Other installation methods](#install)
 
 ```sh
-brew install \
-  makeev/tap/alphai-tui
-alphai-tui --theme dracula \
-  NVDA AAPL MSFT
+brew install makeev/tap/alphai-tui
 ```
 
-**First run without a key.** Split opens with your watchlist and a chart
-of the first ticker. You can start tracking prices right away.
+**Run without an API key**
+
+```sh
+alphai-tui --theme dracula NVDA AAPL MSFT
+```
+
+Split opens with your watchlist and a chart of the first ticker.
 
 ![First launch with no API key. Split shows the NVDA chart, an NVDA, AAPL and MSFT watchlist, and a Connect AlphAI button in the News panel.](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/first.png)
 
