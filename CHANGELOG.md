@@ -25,14 +25,14 @@ apt repository joined later, and carry every version since.
   24-bit color. Dark terminals look the same as before.
 - Settings start with the AlphAI key. The keys of other price sources are
   marked optional, each with what its source would give you.
-- Moving through the Split watchlist loads a feed only once the cursor rests
-  on a ticker, so a trip down the list no longer spends a request per row.
+- On the desk and in the overview a ticker's news loads once the cursor rests
+  on it, so a trip down the watchlist does not spend a request per row.
 - Tab names shorten before they turn into bare digits on mid-size terminals.
 - The mouse does much more now. Card titles, sources, filings and
   `alphai.io` are links that open in your browser. Settings rows, the hints
   inside prompts, pickers and help, and `load older articles` respond to a
-  click. A second click on a selected row does what `Enter` or `v` does
-  there. In Portfolio it only selects.
+  click. In the news, insider, Radar and calendar lists a second click on
+  the selected row does what `Enter` or `v` does there.
 
 ## 0.47.0 - 2026-12-21
 

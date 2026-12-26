@@ -170,7 +170,7 @@ fn a_card_selects_and_any_line_of_a_headline_opens_it() {
         .hits
         .lists
         .iter()
-        .filter(|l| l.kind == ListKind::NewsStrip && l.area.x == x - 1)
+        .filter(|l| l.kind == ListKind::NewsStrip && l.area.height == 1 && l.area.x == x - 1)
         .map(|l| l.first)
         .collect();
     assert!(rows.is_sorted() && rows.contains(&2), "{rows:?}");
@@ -363,6 +363,55 @@ fn the_wheel_walks_the_news_to_the_last_story() {
         app.selected = 1;
         let screen = render_sized(&mut app, 160, 45);
         assert!(screen.contains("Story number 0."), "{screen}");
+    }
+}
+
+/// The wheel turns what the pointer is over, rows that hold no text
+/// included: the end of a page can leave some under the last story, and a
+/// reader stuck there could not go back.
+#[test]
+fn no_row_of_the_desk_ignores_the_wheel() {
+    let names: Vec<String> = (0..30).map(|i| format!("T{i}")).collect();
+    let symbols: Vec<&str> = names.iter().map(String::as_str).collect();
+    for (width, height) in [(160, 45), (130, 24)] {
+        let (mut app, _cmds) = desk_app(&symbols);
+        let stories = (0..40)
+            .map(|i| {
+                let words = "word ".repeat(i % 7 * 5);
+                article(&format!("Story number {i}. {words}"), "T0", 7, "positive")
+            })
+            .collect();
+        app.feeds
+            .insert("T0".into(), FeedBundle::new(stories, None, None));
+        render_sized(&mut app, width, height);
+        // An empty row turns with the wheel and opens nothing.
+        let strip = app
+            .hits
+            .lists
+            .iter()
+            .find(|l| l.kind == ListKind::NewsStrip);
+        assert_eq!(strip.map(|l| l.first), Some(40));
+        for kind in [ListKind::NewsStrip, ListKind::Watchlist] {
+            let area = app
+                .hits
+                .lists
+                .iter()
+                .find(|l| l.kind == kind)
+                .expect("the column is a region")
+                .area;
+            assert!(area.height > 5, "{area:?}");
+            // Down to the last page, then a notch up from every row.
+            for _ in 0..60 {
+                mouse(&mut app, MouseEventKind::ScrollDown, area.x + 2, area.y);
+            }
+            for y in area.top()..area.bottom() {
+                render_sized(&mut app, width, height);
+                for turn in [MouseEventKind::ScrollUp, MouseEventKind::ScrollDown] {
+                    let moved = mouse(&mut app, turn, area.x + 2, y);
+                    assert!(moved, "{kind:?} row {y} of {area:?}");
+                }
+            }
+        }
     }
 }
 

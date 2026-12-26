@@ -255,6 +255,9 @@ fn render_cards(f: &mut Frame, area: Rect, app: &mut App, now: DateTime<Utc>) ->
     f.render_widget(block, area);
 
     let theme = app.theme;
+    // The wheel works between the cards and under them too; only a card
+    // takes a click.
+    app.hits.list(inner, app.symbols.len(), ListKind::Watchlist);
     let mut y = inner.y;
     for (i, lines) in cards.into_iter().enumerate().skip(first).take(shown.max(1)) {
         let h = (lines.len() as u16).min(inner.bottom().saturating_sub(y));
@@ -616,7 +619,11 @@ fn render_news(f: &mut Frame, area: Rect, app: &mut App, now: DateTime<Utc>) {
         }
         y += gap;
     }
+    // The wheel turns the column wherever the pointer is in it, a row left
+    // blank at the bottom included; that row names no story to click.
+    let nobody = articles.len();
     app.strip = StripScroll::drawn(key, articles, first, last);
+    app.hits.list(inner, nobody, ListKind::NewsStrip);
     // One region a line, each naming its story: the strip's rows are one
     // cell tall as far as the mouse is concerned.
     for (rect, i) in rows {

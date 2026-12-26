@@ -23,6 +23,28 @@ pub struct Canvas {
     pub truecolor: bool,
 }
 
+impl Canvas {
+    /// The canvas once the `[theme]` table has painted over it: shades mixed
+    /// from the terminal's white would not show on somebody's own black.
+    /// None for a background only the terminal knows the color of.
+    pub(super) fn painted(self, background: Option<Color>, text: Option<Color>) -> Option<Self> {
+        let background = match background {
+            None | Some(Color::Reset) => self.background,
+            Some(Color::Rgb(r, g, b)) => (r, g, b),
+            Some(_) => return None,
+        };
+        let text = match text {
+            Some(Color::Rgb(r, g, b)) => (r, g, b),
+            _ => self.text,
+        };
+        Some(Self {
+            text,
+            background,
+            ..self
+        })
+    }
+}
+
 /// The `default` preset on a terminal with these colors, if it told them.
 pub(super) fn default_theme(canvas: Option<Canvas>) -> Theme {
     canvas.map_or(Theme::DEFAULT, on_canvas)

@@ -232,6 +232,8 @@ impl Theme {
         preset: &str,
         warnings: &mut Vec<String>,
     ) -> Self {
+        let own = |slot: &str| raw?.get(slot).and_then(|value| Color::from_str(value).ok());
+        let canvas = canvas.and_then(|c| c.painted(own("background"), own("text")));
         let mut theme = presets::find(preset)
             .filter(|_| preset != DEFAULT_PRESET)
             .unwrap_or_else(|| light::default_theme(canvas));
@@ -477,6 +479,45 @@ mod tests {
         assert_eq!(t.neg, Color::Gray);
         // Untouched slots keep their defaults.
         assert_eq!(t.down, Theme::default().down);
+    }
+
+    /// A dark look of somebody's own stays readable on a white terminal: the
+    /// shades follow the background they are drawn on.
+    #[test]
+    fn colors_of_your_own_decide_whether_the_default_is_light() {
+        let white = Canvas {
+            text: (0, 0, 0),
+            background: (255, 255, 255),
+            truecolor: true,
+        };
+        let black = Canvas {
+            text: (255, 255, 255),
+            background: (0, 0, 0),
+            ..white
+        };
+        let on = |canvas, pairs: &[(&str, &str)]| {
+            Theme::resolve_on(Some(canvas), Some(&table(pairs)), None, &mut Vec::new()).0
+        };
+        let dark = [("background", "#101418"), ("text", "#e6e6e6")];
+        let before = Theme::resolve(Some(&table(&dark)), None, &mut Vec::new()).0;
+        assert_eq!(on(white, &dark), before);
+        // A named color is the terminal's to mix: the look 0.47 had.
+        assert_eq!(on(white, &[("background", "blue")]).up, Theme::DEFAULT.up);
+        // A light one of somebody's own on a dark terminal, the other way.
+        let paper = on(black, &[("background", "#fdf6e3"), ("text", "#3c3836")]);
+        assert_ne!(paper.up, Theme::DEFAULT.up);
+        for shade in [paper.selection, paper.surface, paper.pre_market_bg] {
+            let r = light::contrast(paper.text, shade);
+            assert!(r >= 7.0, "{shade:?} is {r:.2}");
+        }
+        // Any other slot leaves the window its own.
+        let own = on(white, &[("accent", "#ff0000"), ("background", "reset")]);
+        assert_eq!(
+            own.up,
+            Theme::resolve_on(Some(white), None, None, &mut Vec::new())
+                .0
+                .up
+        );
     }
 
     #[test]

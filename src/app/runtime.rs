@@ -24,17 +24,27 @@ impl App {
         let mut capture = MouseCapture::default();
         // After the stream is open: the answer comes in with the keys.
         let mut colors = Colors::ask(&mut io::stdout(), Instant::now())?;
+        // Until a frame has shown that a long list leaves the stories room,
+        // they are not worth a request.
+        self.overview_bare = true;
         loop {
             // The M key and the settings row flip the flag; the terminal
             // follows here, before the frame that shows the notice.
             capture.set(self.mouse)?;
             let now = Instant::now();
             frames.tick(now);
+            for key in colors.release(now) {
+                if self.handle_key(key) {
+                    return Ok(());
+                }
+                frames.dirty = true;
+            }
             self.fallback_if_stuck();
             self.ensure_alphai_data();
             let hold = colors.hold(now);
             if hold.is_none() && frames.ready(now) {
                 let bell = self.alerts.tick(now);
+                let bare = self.overview_bare;
                 terminal::draw_frame(&mut std::io::stdout(), synchronized, || {
                     terminal.draw(|f| ui::draw(f, self)).map(|_| ())
                 })?;
@@ -45,6 +55,11 @@ impl App {
                 }
                 // Slow terminals skip missed frames instead of catching up.
                 frames.painted(Instant::now());
+                // The frame found room for the stories it had to go without.
+                if bare && !self.overview_bare {
+                    self.ensure_alphai_data();
+                    frames.dirty = true;
+                }
             }
             let mut deadline = frames.deadline(self.animation_interval(Instant::now()));
             if let Some(rested) = self.feed_rest_until(Instant::now()) {
@@ -53,19 +68,26 @@ impl App {
             if let Some(until) = hold {
                 deadline = until;
             }
+            if let Some(until) = colors.held_until(Instant::now()) {
+                deadline = deadline.min(until);
+            }
             tokio::select! {
                 event = events.next() => {
                     match event.transpose()? {
                         None => return Ok(()),
                         Some(Event::Key(key)) if key.kind == KeyEventKind::Press => {
-                            match colors.hear(&key, Instant::now()) {
-                                Heard::Key => {
-                                    if self.handle_key(key) { return Ok(()); }
+                            match colors.hear(key, Instant::now()) {
+                                Heard::Keys(keys) => {
+                                    for key in keys {
+                                        if self.handle_key(key) { return Ok(()); }
+                                        frames.dirty = true;
+                                    }
                                 }
-                                Heard::Reply => continue,
-                                Heard::Canvas(canvas) => self.set_canvas(canvas),
+                                Heard::Canvas(canvas) => {
+                                    self.set_canvas(canvas);
+                                    frames.dirty = true;
+                                }
                             }
-                            frames.dirty = true;
                         }
                         Some(Event::Mouse(mouse)) => {
                             if self.handle_mouse(mouse) {
