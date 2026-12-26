@@ -5,7 +5,7 @@ the crates.io releases; from 0.7.0 on each one is also a git tag and a
 GitHub release with prebuilt binaries. The Homebrew tap, the AUR and the
 apt repository joined later, and carry every version since.
 
-## Unreleased
+## 0.48.0 - 2026-12-26
 
 - Split now opens on a desk: the chart on the left, the selected ticker's
   news in its own column, and your watchlist on the right. Under each ticker
@@ -32,7 +32,7 @@ apt repository joined later, and carry every version since.
   `alphai.io` are links that open in your browser. Settings rows, the hints
   inside prompts, pickers and help, and `load older articles` respond to a
   click. A second click on a selected row does what `Enter` or `v` does
-  there, in every list.
+  there. In Portfolio it only selects.
 
 ## 0.47.0 - 2026-12-21
 

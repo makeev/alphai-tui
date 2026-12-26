@@ -73,7 +73,7 @@ impl View for EarningsView {
     fn hints(&self) -> &'static [Hint] {
         const HINTS: &[Hint] = &[
             Hint::act(&[Action::Quit], "quit"),
-            Hint::fixed("1-9", "view"),
+            Hint::fixed("0-9", "view"),
             Hint::act(&[Action::Up, Action::Down], "scroll"),
             Hint::act(&[Action::Left, Action::Right], "ticker"),
             Hint::act(&[Action::PriceAlert], "alert"),

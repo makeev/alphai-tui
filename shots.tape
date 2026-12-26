@@ -1,6 +1,8 @@
-# Shoots every still the README uses, in one run of the app. Run
+# Shoots the README's stills of the views, in one run of the app. Run
 # `vhs shots.tape` from the repo root after `cargo build --release`, with
-# an AlphAI key configured.
+# an AlphAI key configured. The desk (assets/split.png) has a tape of its
+# own, split.tape: it reads best with a short watchlist. assets/rail.png is
+# the top of news.png, cropped to 2400x98.
 #
 # One take is one launch, which is one price request per ticker (the poll
 # interval is parked at 900s on purpose: Yahoo rate-limits by IP, and a
@@ -12,8 +14,9 @@
 # tinted panels are the terminal's own background, so the two have to
 # agree. 2400x1300 at font size 28 gives a 137x37 terminal, wide enough for
 # the chart-over-list news layout (120 columns) and sharp on a retina
-# README. The window is 5d / 15m rather than daily bars: news marks and
-# the pre-market and after-hours shading need intraday candles.
+# README. The window is 1mo / 60m rather than daily bars: news marks and
+# the pre-market and after-hours shading need intraday candles, and hourly
+# ones reach the stories of the last two sessions.
 #
 # Two vhs quirks are load-bearing here. A path with a dash or a slash in it
 # fails to parse, so the outputs are plain names under assets/. And a
@@ -53,16 +56,21 @@ Type `printf '\n[[positions]]\nsymbol = "NVDA"\nqty = 120\navg_price = 118.40\n\
 Enter
 Type `clear`
 Enter
-Type "env -u NO_COLOR ./target/release/alphai-tui --config /tmp/alphaishot.toml --theme dracula --source yahoo --every 900 --range 5d --interval 15m NVDA AVGO AAPL MSFT META TSLA AMZN GOOGL MU COST BTC-USD"
+Type "env -u NO_COLOR ./target/release/alphai-tui --config /tmp/alphaishot.toml --hide-source --theme dracula --source yahoo --every 900 --range 1mo --interval 60m AAPL AVGO NVDA MSFT META TSLA AMZN GOOGL MU COST BTC-USD"
 Enter
 Sleep 14s
 Show
 Sleep 1s
 
-# 1:Split, the default view: the chart across the top, the watchlist and
-# the scored feed side by side under it.
-Screenshot assets/split.png
+# 1:Split in the overview layout, a line per ticker: x cycles the desk, the
+# overview and the big chart.
+Type "x"
+Sleep 2s
+Screenshot assets/overview.png
 Sleep 5s
+Type "x"
+Type "x"
+Sleep 1s
 
 # 2:News for the selected ticker: the chart over the list, the full
 # analysis card beside them, the selected story marked on the chart.
@@ -87,6 +95,11 @@ Sleep 2s
 # ticker. The scopes are pills in the list's title.
 Type "f"
 Sleep 7s
+# The two newest rows can be about anyone; the third is Apple's own 8-K.
+Down
+Sleep 1s
+Down
+Sleep 3s
 Screenshot assets/events.png
 Sleep 5s
 Type "f"
@@ -128,7 +141,7 @@ Sleep 4s
 Screenshot assets/insider.png
 Sleep 5s
 
-# 6:Earnings, back on NVDA.
+# 6:Earnings, back on AAPL.
 Type "6"
 Sleep 2s
 Left
@@ -159,14 +172,16 @@ Sleep 3s
 Screenshot assets/portfolio.png
 Sleep 5s
 
-# 9:Calendar, US macro releases beside confirmed watchlist report dates.
-# Allow the paced date sweep to finish; the NVDA read above is reused.
-Type "9"
-Sleep 50s
-Screenshot assets/calendar.png
+# 0:Radar, the market's tickers by how unusual their news count is.
+Type "0"
+Sleep 5s
+Screenshot assets/radar.png
 Sleep 5s
 
-# The help overlay, every action with the keys it is bound to.
+# The help overlay over 9:Calendar, every action with the keys it is bound to.
+# calendar.png has its own tape: it needs a watchlist that reports soon.
+Type "9"
+Sleep 8s
 Type "?"
 Sleep 3s
 Screenshot assets/help.png

@@ -9,18 +9,19 @@
 to highlight the corresponding candle and read the AI analysis beside the chart.
 
 Track prices without an account. A free AlphAI key adds scored news,
-SEC filings, earnings and a calendar.
+SEC filings, earnings, a calendar and Radar, the tickers with more news
+than usual.
 
-[Quick start](#quick-start) · [Install](#install) · [Nine views](#the-screens) · [Shortcuts](#keys) · [Sources](#data-sources) · [Config](#configuration) · [Compare with tickrs and ticker](#how-it-compares)
+[Quick start](#quick-start) · [Install](#install) · [Ten views](#the-screens) · [Shortcuts](#keys) · [Sources](#data-sources) · [Config](#configuration) · [Compare with tickrs and ticker](#how-it-compares)
 
-![The NVDA chart highlights each selected headline. The second story opens below the chart.](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/intro.gif)
+![Split shows the AAPL chart, its news and the watchlist. In News the chart highlights each selected headline, and the second story opens below the chart.](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/intro.gif)
 
-`2` News · `↑` `↓` Select a headline · `v` Expand the analysis · [Full tour (69 seconds)](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/demo.gif)
+`2` News · `↑` `↓` Select a headline · `v` Expand the analysis · [Full tour (87 seconds)](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/demo.gif)
 
 <details>
-<summary>See the NVDA analysis up close</summary>
+<summary>See the AAPL analysis up close</summary>
 
-<img src="https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/impact.png" width="440" alt="NVDA analysis from the clip. AlphAI rates the impact neutral with high confidence and flags weaker demand in China as a risk to the rally.">
+<img src="https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/impact.png" width="440" alt="AAPL analysis from the clip. AlphAI rates the impact of rising laptop shipments positive with high confidence and sums up the story.">
 
 </details>
 
@@ -40,7 +41,7 @@ alphai-tui --theme dracula NVDA AAPL MSFT
 
 Split opens with your watchlist and a chart of the first ticker.
 
-![First launch with no API key. Split shows the NVDA chart, an NVDA, AAPL and MSFT watchlist, and a Connect AlphAI button in the News panel.](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/first.png)
+![First launch with no API key. Split shows the NVDA chart on the left, a Connect AlphAI button in the News column, and an NVDA, AAPL and MSFT watchlist on the right.](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/first.png)
 
 Use `↑` and `↓` to switch tickers, `a` to add one and `q` to quit.
 To keep this watchlist and theme, press `s` and choose **Save and close**.
@@ -69,7 +70,7 @@ visible across views. The screenshots use the `dracula` preset.
 
 ### 1 Split: the default view
 
-![alphai-tui split view: a full-width candlestick chart with moving averages, news marks, the presets and the pre and post market switch in its title, its switches along the bottom and a key to the marks and shades in the corner, the watchlist and the scored news feed side by side underneath](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/split.png)
+![alphai-tui Split view on its desk: the Apple candlestick chart with news marks and the pre and post sessions shaded, the ticker's scored news in the middle column, and the watchlist on the right with the news count against the usual one, the tone and the lead story under each ticker, over the top story and its AI analysis](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/split.png)
 
 Three layouts, and `x` or a click on their names switches between them.
 
@@ -86,6 +87,8 @@ the overview instead.
 
 **Overview** is a table of the whole watchlist, one line per ticker, so
 what moved and why reads from top to bottom:
+
+![alphai-tui overview layout: eleven tickers, a line each with the price, both changes, the news count against the usual one, the pace, the tone and the lead story, over the chart and the news of the selected ticker](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/overview.png)
 
 - `News/usual` is the count of separate stories over the last 24 hours
   against what the ticker usually gets: `15 / 8.6`.
@@ -210,7 +213,7 @@ under the chart in that layout, over the whole screen in the others.
 `Enter` opens the article in the browser, and down on the last row loads
 the next page.
 
-![alphai-tui news view in the market-wide scope: filings marked 8-K and 6-K, insider rows, reprints collapsed with an outlet count, and an earnings read available for the selected filing](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/market.png)
+![alphai-tui news view in the market-wide scope: the scored feed across all tickers, reprints collapsed with an outlet count, and the AI analysis of the selected story beside it](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/market.png)
 
 `f` cycles the scope: the selected ticker, its corporate events, the whole
 market, or the 48-hour trending top ten. The list's title shows all four as
@@ -218,7 +221,7 @@ pills behind the key, the current one lit. The events scope is the company's
 ledger: only its filings and press releases that report an event, newest
 first, from offerings and debt to deals, executive changes, dividends,
 buybacks and guidance, going back to June 2026 within your plan's archive.
-![alphai-tui events scope: NVIDIA's corporate events, an executive change, a contract, results and a deal, with the selected filing's facts quoted in the card beside the list](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/events.png)
+![alphai-tui events scope: Apple's corporate events, a debt sale and two quarterly results among them, with the card of the fourth quarter 8-K beside the list and the dividend announced in the same release](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/events.png)
 
 It ignores the score and category filters, refreshes once per cache window
 like trending, and once loaded its events also mark the price chart, so an
@@ -242,7 +245,7 @@ session, so it costs no width during the trading day.
 
 ### 4 Chart: candles, averages, volume, RSI
 
-![alphai-tui chart view: NVDA 15-minute candles across the pre-market, regular and after-hours sessions, each shaded apart, with SMA20 and SMA100, news marks, a key to the marks and shades in the corner, the chart's switches along the bottom, matching volume bars and RSI underneath](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/chart.png)
+![alphai-tui chart view: Apple's hourly candles across the pre-market, regular and after-hours sessions, each shaded apart, with SMA20 and SMA100, news marks, a key to the marks and shades in the corner, the chart's switches along the bottom, matching volume bars and RSI underneath](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/chart.png)
 
 Candlesticks at half-block resolution with a previous-close reference line,
 20 and 100 period moving average overlays threaded through them as thin
@@ -383,7 +386,7 @@ it costs a request; changing the filter costs one.
 
 ### 6 Earnings: the filing, read
 
-![alphai-tui earnings view: NVIDIA's second quarter fiscal 2027 read with the verdict, the summary and a metric table carrying the prior quarter, the prior year and both changes](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/earnings.png)
+![alphai-tui earnings view: Apple's fourth quarter fiscal 2026 read with the verdict, the summary and a metric table against the prior year](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/earnings.png)
 
 AlphAI's structured read of the ticker's own earnings filing, the way the
 company reported it: the verdict and why, the metric table with the prior
@@ -515,9 +518,9 @@ the saved positions. Each additional holding joins the quote polling cycle.
 
 ### 9 Calendar: reports and macro releases
 
-![alphai-tui calendar: scheduled reports, filings with reads pending, published earnings reads and US macro releases](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/calendar.png)
+![alphai-tui calendar: US macro releases beside company reports, two already read with their verdicts and six scheduled with the verdict of the previous one](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/calendar.png)
 
-Calendar data from November 7, 2026, with an example watchlist and holdings.
+Calendar data from December 26, 2026, with an example watchlist.
 
 The past seven days and next 45 days of US macro releases and company
 reports from your watchlist and portfolio. AlphAI includes dates the source
@@ -567,6 +570,8 @@ rows while requests run. Failed groups wait for a manual retry; 401, 403 and
 The calendar does not fetch each company's full earnings history.
 
 ### 0 Radar: who is in the news more than usual
+
+![alphai-tui Radar: market tickers ranked by how far their news count is above the usual one, with the pace, the tone and the lead story, and a pane with the selected ticker's headlines, recent filings and insider purchases](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/radar.png)
 
 Every ticker with news in the window, the most unusual count first. A
 company that gets two stories a day and has nine today comes above one that
@@ -1528,7 +1533,8 @@ preset = "catppuccin-mocha"
 ```
 
 Each preset supplies its own background and text colors. `default` takes
-the terminal's own colors and is shown here on a plain dark terminal:
+the terminal's own colors and is shown on a dark terminal first and on a
+light one last:
 
 <table>
 <tr>
@@ -1549,7 +1555,7 @@ the terminal's own colors and is shown here on a plain dark terminal:
 <tr>
 <td align="center"><img src="https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/gallerycatppuccinlatte.png" alt="alphai-tui split view in the catppuccin-latte preset" width="100%"><br><code>catppuccin-latte</code></td>
 <td align="center"><img src="https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/gallerygruvboxlight.png" alt="alphai-tui split view in the gruvbox-light preset" width="100%"><br><code>gruvbox-light</code></td>
-<td></td>
+<td align="center"><img src="https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/gallerydefaultlight.png" alt="alphai-tui split view in the default preset on a light terminal" width="100%"><br><code>default</code>, light terminal</td>
 </tr>
 </table>
 

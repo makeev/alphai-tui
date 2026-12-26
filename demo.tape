@@ -35,7 +35,7 @@ Type `printf '[keys]\n' > /tmp/alphaidemo/alphai-tui/config.toml`
 Enter
 Type `grep -m1 ^alphai.= ~/.config/alphai-tui/config.toml >> /tmp/alphaidemo/alphai-tui/config.toml`
 Enter
-Type `printf '\n[[positions]]\nsymbol = "NVDA"\nqty = 120\navg_price = 118.40\n\n[[positions]]\nsymbol = "AAPL"\nqty = 40\navg_price = 232.10\n\n[[positions]]\nsymbol = "META"\nqty = 15\navg_price = 702.80\n' >> /tmp/alphaidemo/alphai-tui/config.toml`
+Type `printf '\n[[positions]]\nsymbol = "MSFT"\nqty = 12\navg_price = 401.30\n\n[[positions]]\nsymbol = "AAPL"\nqty = 40\navg_price = 232.10\n\n[[positions]]\nsymbol = "META"\nqty = 15\navg_price = 702.80\n' >> /tmp/alphaidemo/alphai-tui/config.toml`
 Enter
 Type `export XDG_CONFIG_HOME=/tmp/alphaidemo; clear`
 Enter
@@ -44,17 +44,42 @@ Enter
 # gif is what GitHub shows before it plays (and what a reader with reduced
 # motion sees for good), so it has to be the loaded dashboard, not a shell
 # prompt.
-Type "./target/release/alphai-tui --theme dracula --source yahoo --every 900 NVDA AVGO AAPL META BTC-USD"
+Type "./target/release/alphai-tui --hide-source --theme dracula --source yahoo --every 900 --range 1mo --interval 60m AAPL AVGO TSLA MSFT META"
 Enter
 Sleep 8s
 Show
 
-# Split: watchlist, chart with the news marks, the scored feed
+# Split: the chart with the news marks, the ticker's news and the watchlist
+# with the lead story under each name; x turns it into the overview, a line
+# per ticker, and on through the big chart back to the desk
 Sleep 4s
+Down
+Sleep 2.5s
+Up
+Sleep 1s
+Type "x"
+Sleep 3.5s
+Type "x"
+Type "x"
+Sleep 500ms
+
+# Radar: who is in the news more than usual, across the market
+Type "0"
+Sleep 3s
+Down
+Sleep 1s
+Down
+Sleep 2s
+
+# Enter opens the news of the ticker under the cursor, on the watchlist or
+# not, and an arrow goes back to the watchlist
+Enter
+Sleep 3s
+Right
+Sleep 500ms
 
 # News: the chart over the scored list, the full AI analysis beside them;
 # the story under the cursor is the highlighted mark on the chart
-Type "2"
 Sleep 4.5s
 Down
 Sleep 1.5s
@@ -70,7 +95,11 @@ Sleep 1s
 # f cycles the scope: the ticker's corporate events, market-wide with
 # reprints collapsed, trending, and back to the ticker
 Type "f"
-Sleep 3.5s
+Sleep 2s
+Down
+Sleep 400ms
+Down
+Sleep 2.5s
 Type "f"
 Sleep 4s
 Type "f"

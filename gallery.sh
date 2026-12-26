@@ -7,7 +7,7 @@
 #
 # A vhs tape sets its terminal theme once, so this writes one small tape
 # per preset and runs them in turn. Every take is a launch of the app, so
-# the whole gallery costs ten price requests per ticker: the ticker list
+# the whole gallery costs thirteen price requests per ticker: the ticker list
 # is short on purpose, and the takes are spaced out, because Yahoo blocks
 # an address after about ten quick requests. Point YAHOO_CHART_URL at a
 # caching proxy to pay for each request once.
@@ -30,7 +30,7 @@ trap 'rm -rf "$tmp" assets/gallerytake.gif' EXIT
 
 # preset, panel look, output name, vhs terminal theme. The ANSI default
 # follows the terminal it runs in, so it gets a plain dark one rather than
-# a palette's. A theme vhs does not ship is spelled out as a JSON object
+# a palette's, and a light one. A theme vhs does not ship is spelled out as a JSON object
 # (Aardvark Ink below, from iTerm2-Color-Schemes).
 while read -r preset look name term; do
   cfg="$tmp/config-$look.toml"
@@ -52,7 +52,7 @@ Set Framerate 4
 Hide
 Type "clear"
 Enter
-Type "env -u NO_COLOR ./target/release/alphai-tui --config $cfg --theme $preset --source yahoo --every 900 --range 5d --interval 15m NVDA AVGO AAPL MSFT META TSLA AMZN"
+Type "env -u NO_COLOR ./target/release/alphai-tui --config $cfg --theme $preset --hide-source --source yahoo --every 900 --range 1mo --interval 60m AAPL TSLA AMZN MSFT"
 Enter
 Sleep 10s
 Show
@@ -68,6 +68,7 @@ TAPE
   sleep "${GALLERY_PAUSE:-60}"
 done <<'LIST'
 default rounded gallerydefault Builtin Dark
+default rounded gallerydefaultlight Github
 catppuccin-mocha rounded gallerycatppuccinmocha Catppuccin Mocha
 catppuccin-macchiato rounded gallerycatppuccinmacchiato Catppuccin Macchiato
 catppuccin-frappe rounded gallerycatppuccinfrappe Catppuccin Frappe

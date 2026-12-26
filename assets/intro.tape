@@ -22,17 +22,17 @@ Type 'umask 077; shot=$(mktemp -d) || exit 1'
 Enter
 Type `trap 'rm -rf "$shot"' EXIT`
 Enter
-Type `printf '[ui]\nnews_min_score = 8\n[chart]\nrsi = false\nvolume = true\n' > "$shot/config.toml"`
+Type `printf '[ui]\nnews_min_score = 7\n[chart]\nrsi = false\nvolume = true\n' > "$shot/config.toml"`
 Enter
 Type 'clear'
 Enter
-Type 'env -u NO_COLOR HOME="$shot" XDG_CACHE_HOME="$shot" ./target/release/alphai-tui --config "$shot/config.toml" --hide-source --theme dracula --every 900 --range 1mo --interval 60m NVDA AAPL MSFT AMZN META BTC-USD'
+Type 'env -u NO_COLOR HOME="$shot" XDG_CACHE_HOME="$shot" ./target/release/alphai-tui --config "$shot/config.toml" --hide-source --theme dracula --source yahoo --every 900 --range 1mo --interval 60m AAPL TSLA AMZN MSFT'
 Enter
 Sleep 12s
 Show
 
-# Split, then select two headlines on different candles.
-Sleep 2200ms
+# Split on its desk, then select two headlines on different candles.
+Sleep 3s
 Type@1ms "2jj"
 Sleep 1800ms
 Down
