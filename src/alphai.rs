@@ -25,7 +25,9 @@ use crate::insider_decision::InsiderDecision;
 use crate::poller::SourceEvent;
 
 pub mod earnings_calendar;
+pub mod radar;
 pub use earnings_calendar::{ReportEvent, ReportRequest, ReportStatus};
+pub use radar::{RadarRequest, RadarScope, RadarWindow, radar_key};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.alphai.io";
 
@@ -462,6 +464,23 @@ impl Client {
             .await?;
         page.validate(request)
     }
+
+    /// News activity per ticker: the whole watchlist, or the loudest of the
+    /// market, in one request.
+    pub async fn radar(&self, request: &RadarRequest) -> Result<radar::Snapshot> {
+        let limit = match request.scope {
+            RadarScope::Market => radar::MARKET_ROWS,
+            RadarScope::Watchlist => radar::MAX_TICKERS,
+        }
+        .to_string();
+        let tickers = request.tickers.join(",");
+        let mut query = vec![("window", request.window.name()), ("limit", &limit)];
+        if request.scope == RadarScope::Watchlist {
+            anyhow::ensure!(!tickers.is_empty(), "no ticker the news API covers");
+            query.push(("tickers", &tickers));
+        }
+        self.get_json("/api/signals/snapshot/", &query).await
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -573,6 +592,8 @@ pub enum Cmd {
         cache_symbol: String,
     },
     FetchReportCalendar(ReportRequest),
+    /// Fetch a Radar reading (cached under `RadarRequest::key`).
+    FetchRadar(RadarRequest),
     /// Fetch the macro calendar window `[from, to)`, dates as `YYYY-MM-DD`.
     FetchCalendar {
         from: String,
@@ -641,6 +662,12 @@ pub enum Event {
         request: ReportRequest,
         result: Result<Vec<ReportEvent>, String>,
         blocked: bool,
+    },
+    /// A Radar reading and what it was asked for. Boxed like the earnings
+    /// reads: a market page runs to 90 KB.
+    Radar {
+        request: RadarRequest,
+        data: Box<radar::Snapshot>,
     },
     /// `key` matches the cache key of the fetch that failed.
     Error { key: String, error: String },
@@ -1005,6 +1032,26 @@ pub async fn run(
                 let event = match client.calendar(&from, &to).await {
                     Ok(events) => Event::Calendar { events, from, to },
                     Err(e) => calendar_error(key, e),
+                };
+                if tx.send(SourceEvent::Alphai(event)).is_err() {
+                    return;
+                }
+            }
+            Cmd::FetchRadar(request) => {
+                let key = request.key();
+                let Some(client) = &client else {
+                    send_error(&tx, key, "no AlphAI API key configured");
+                    continue;
+                };
+                let event = match client.radar(&request).await {
+                    Ok(data) => Event::Radar {
+                        request,
+                        data: Box::new(data),
+                    },
+                    Err(e) => Event::Error {
+                        key,
+                        error: format!("{e:#}"),
+                    },
                 };
                 if tx.send(SourceEvent::Alphai(event)).is_err() {
                     return;

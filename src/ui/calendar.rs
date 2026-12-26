@@ -27,7 +27,7 @@ use crate::ui::{Hint, View, ViewId, time_axis};
 
 static HINTS: &[Hint] = &[
     Hint::act(&[Action::Quit], "quit"),
-    Hint::fixed("tab/1-9", "view"),
+    Hint::fixed("tab/0-9", "view"),
     Hint::act(&[Action::Up, Action::Down], "select"),
     Hint::act(&[Action::PriceAlert], "alert"),
     Hint::act(&[Action::Open], "open"),
@@ -45,6 +45,10 @@ impl View for CalendarView {
     }
     fn title(&self) -> &'static str {
         "Calendar"
+    }
+
+    fn short_title(&self) -> &'static str {
+        "Cal"
     }
     fn hints(&self) -> &'static [Hint] {
         HINTS
@@ -554,6 +558,12 @@ pub(crate) struct Flag {
 }
 
 pub(crate) fn flag(app: &App, symbol: &str, now: DateTime<Utc>) -> Option<Flag> {
+    report_flag(app, symbol, now).or_else(|| macro_flag(app, now))
+}
+
+/// The ticker's own part of the flag: a report due within the week, or one
+/// that just came out.
+pub(crate) fn report_flag(app: &App, symbol: &str, now: DateTime<Utc>) -> Option<Flag> {
     if !app.alphai_enabled {
         return None;
     }
@@ -585,6 +595,14 @@ pub(crate) fn flag(app: &App, symbol: &str, now: DateTime<Utc>) -> Option<Flag> 
             ),
             urgent: days == 0,
         });
+    }
+    None
+}
+
+/// The next high-importance macro release, for a ticker with no report near.
+fn macro_flag(app: &App, now: DateTime<Utc>) -> Option<Flag> {
+    if !app.alphai_enabled {
+        return None;
     }
     let slot = app.calendar.as_ref()?;
     if slot.fetched.elapsed() >= app.calendar_ttl()

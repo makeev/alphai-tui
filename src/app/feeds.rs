@@ -26,7 +26,7 @@ use crate::category::Categories;
 use crate::insider_decision::InsiderDecision;
 use crate::ui;
 
-use super::{App, CalendarSlot, EarningsSlot, NewsScope};
+use super::{App, CalendarSlot, EarningsSlot, NewsScope, RadarSlot, SplitLayout};
 
 /// How many TTLs a polling feed's head page may live for. Merges keep the
 /// rows current, so the head fetch is only renewing the side payload and
@@ -34,6 +34,24 @@ use super::{App, CalendarSlot, EarningsSlot, NewsScope};
 /// One request per TTL per visible feed is the budget either way: a tick that
 /// refetches the head does not also poll.
 const SIDE_REFRESH_FACTOR: u32 = 4;
+
+/// The same under the Split overview, which has a radar reading to pay for
+/// and shows none of the side payload the head fetch renews: an hour at the
+/// default. The polls between keep the rows current either way.
+const OVERVIEW_REFRESH_FACTOR: u32 = 12;
+
+/// How many TTLs a radar reading stays fresh on a plan that gets it an hour
+/// late: half an hour at the default. It is an old picture by design there,
+/// and the same plan has a hundred requests a day.
+const DELAYED_RADAR_FACTOR: u32 = 6;
+
+/// The delay from which the reading counts as an old picture, in seconds.
+const LONG_RADAR_DELAY: u64 = 3600;
+
+/// How long the cursor rests on a ticker in the Split overview before its
+/// feed is fetched. Walking down a list of eleven would otherwise ask for
+/// every feed it passes, two requests each, against twenty a minute.
+pub(crate) const FEED_REST: Duration = Duration::from_millis(600);
 
 /// How many TTLs an earnings read stays fresh. A read is published once a
 /// quarter and never changes after that, so this is the longest-lived
@@ -54,6 +72,7 @@ fn is_groupable_news(key: &str) -> bool {
     !key.starts_with("ins:")
         && !key.starts_with("ev:")
         && !key.starts_with("earn:")
+        && !key.starts_with("radar:")
         && key != alphai::CALENDAR_KEY
         && key != alphai::TRENDING_KEY
 }
@@ -613,6 +632,22 @@ impl App {
                     self.reports_arrived(&identity);
                 }
             }
+            alphai::Event::Radar { request, mut data } => {
+                let key = request.key();
+                data.spell_as(&self.polled_symbols());
+                self.inflight.remove(&key);
+                self.alphai_errors.remove(&key);
+                self.radar.insert(
+                    key,
+                    RadarSlot {
+                        data: *data,
+                        tickers: request.tickers,
+                        fetched: Instant::now(),
+                        renew: false,
+                        cut: self.symbols.len() > alphai::radar::MAX_TICKERS,
+                    },
+                );
+            }
             alphai::Event::Calendar { events, from, to } => {
                 self.inflight.remove(alphai::CALENDAR_KEY);
                 self.alphai_errors.remove(alphai::CALENDAR_KEY);
@@ -675,8 +710,11 @@ impl App {
         {
             return;
         }
+        // The reading goes first: it is the one request that fills a line
+        // for every ticker on screen.
+        self.ensure_radar(clock);
         if !self.selected_symbol().is_empty() {
-            self.ensure_feed_data();
+            self.ensure_feed_data(clock);
         }
         self.ensure_earnings_data();
         self.ensure_calendar(now, clock);
@@ -684,7 +722,7 @@ impl App {
     }
 
     /// The feed behind the visible view: head fetch, delta poll, or nothing.
-    fn ensure_feed_data(&mut self) {
+    fn ensure_feed_data(&mut self, clock: Instant) {
         // The view declares which feed it shows (`View::feed_shown`); the
         // guards below are the single copy for every feed kind.
         let Some((key, kind)) = self.active_feed() else {
@@ -705,6 +743,17 @@ impl App {
         // holds: while there is one, nothing is refetched or polled behind
         // it (a filter change there filters locally).
         let people = kind == FeedKind::Insider && self.insider_people;
+        let overview = self.split_overview();
+        // A long list on a short screen leaves the feed no room, and the
+        // cursor walking that list pays for nothing until it rests.
+        if overview
+            && (self.overview_bare
+                || self
+                    .ticker_moved
+                    .is_some_and(|at| clock.saturating_duration_since(at) < FEED_REST))
+        {
+            return;
+        }
         // Rows fetched under another label filter (a key press, an answer to
         // a filter since moved, a ticker cached under an older filter) leave
         // the list at once, before the refetch is even sent: the list never
@@ -750,7 +799,9 @@ impl App {
                 // the order after merges have prepended into it: once every
                 // few TTLs is enough. A feed that cannot poll still refetches
                 // its head every TTL, as every feed did before.
-                let head_ttl = if self.feed_polls(kind) {
+                let head_ttl = if self.feed_polls(kind) && overview {
+                    ttl * OVERVIEW_REFRESH_FACTOR
+                } else if self.feed_polls(kind) {
                     ttl * SIDE_REFRESH_FACTOR
                 } else {
                     ttl
@@ -777,6 +828,81 @@ impl App {
         if let Some(cmd) = cmd {
             self.inflight.insert(key);
             let _ = self.alphai_tx.send(cmd);
+        }
+    }
+
+    /// Whether the visible view is Split with the watchlist overview on it.
+    pub(crate) fn split_overview(&self) -> bool {
+        self.view_id() == ui::ViewId::Split && self.split_layout == SplitLayout::Overview
+    }
+
+    /// When the feed the cursor just landed on may be fetched, while that is
+    /// still ahead: the event loop wakes for it.
+    pub(super) fn feed_rest_until(&self, now: Instant) -> Option<Instant> {
+        let at = self.ticker_moved.filter(|_| self.split_overview())? + FEED_REST;
+        (at > now).then_some(at)
+    }
+
+    /// The radar reading the visible view shows, if it shows one.
+    fn radar_shown(&self) -> Option<(alphai::RadarScope, alphai::RadarWindow)> {
+        if ui::VIEWS[self.view_idx].shows_radar() {
+            Some((self.radar_scope, self.radar_window))
+        } else if self.split_overview() {
+            Some((alphai::RadarScope::Watchlist, alphai::RadarWindow::H24))
+        } else {
+            None
+        }
+    }
+
+    /// The reading behind the Split overview.
+    pub(crate) fn watchlist_radar_key() -> String {
+        alphai::radar_key(alphai::RadarScope::Watchlist, alphai::RadarWindow::H24)
+    }
+
+    fn radar_ttl(&self, slot: &RadarSlot) -> Duration {
+        if slot.data.access.delay_seconds >= LONG_RADAR_DELAY {
+            self.alphai_ttl * DELAYED_RADAR_FACTOR
+        } else {
+            self.alphai_ttl
+        }
+    }
+
+    /// One request for the whole watchlist, or for the top of the market:
+    /// when there is no reading, when it is past its TTL, or when a ticker
+    /// was added that it was never asked about. Taking one off costs
+    /// nothing: its line just leaves.
+    fn ensure_radar(&mut self, clock: Instant) {
+        let Some((scope, window)) = self.radar_shown() else {
+            return;
+        };
+        let key = alphai::radar_key(scope, window);
+        if self.inflight.contains(&key) || self.alphai_errors.contains_key(&key) {
+            return;
+        }
+        let tickers = match scope {
+            alphai::RadarScope::Market => Vec::new(),
+            alphai::RadarScope::Watchlist => alphai::radar::askable(&self.symbols),
+        };
+        // Without a ticker to name, the request would ask for the market.
+        if scope == alphai::RadarScope::Watchlist && tickers.is_empty() {
+            return;
+        }
+        let due = self.radar.get(&key).is_none_or(|slot| {
+            slot.renew
+                || clock.saturating_duration_since(slot.fetched) > self.radar_ttl(slot)
+                // Not for a list longer than a request: every removal
+                // would let another ticker in and ask again.
+                || (!slot.cut && tickers.iter().any(|t| !slot.tickers.contains(t)))
+        });
+        if due {
+            self.inflight.insert(key);
+            let _ = self
+                .alphai_tx
+                .send(alphai::Cmd::FetchRadar(alphai::RadarRequest {
+                    scope,
+                    window,
+                    tickers,
+                }));
         }
     }
 
@@ -872,6 +998,7 @@ impl App {
         self.feeds.clear();
         self.feed_seen.clear();
         self.earnings.clear();
+        self.radar.clear();
         self.calendar = None;
         self.calendar_refresh_requested = false;
         self.report_calendar = Default::default();
@@ -971,6 +1098,24 @@ impl App {
     /// `feed_seen` stays: the refetch marks what is actually new.
     pub(super) fn manual_refresh(&mut self) {
         self.refresh.notify_one();
+        if let Some((scope, window)) = self.radar_shown() {
+            let key = alphai::radar_key(scope, window);
+            // The reading stays on screen until the new one lands. In the
+            // overview the key is mostly pressed for prices, so there it
+            // renews only a reading that failed or is a TTL old.
+            let overview = self.split_overview();
+            let failed = self.alphai_errors.remove(&key).is_some();
+            let ttl = self.alphai_ttl;
+            if !self.inflight.contains(&key)
+                && let Some(slot) = self.radar.get_mut(&key)
+                && (failed || !overview || slot.fetched.elapsed() > ttl)
+            {
+                slot.renew = true;
+            }
+            if !overview {
+                return;
+            }
+        }
         // Whichever surface is on screen, and only that one: a view showing
         // both must not spend two requests on one keypress.
         if let Some((key, _)) = self.active_feed() {

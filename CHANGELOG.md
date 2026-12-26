@@ -5,6 +5,21 @@ the crates.io releases; from 0.7.0 on each one is also a git tag and a
 GitHub release with prebuilt binaries. The Homebrew tap, the AUR and the
 apt repository joined later, and carry every version since.
 
+## Unreleased
+
+- Split now opens on an overview of the whole watchlist. Every ticker gets
+  a line with its price, how much news it has against the usual amount, the
+  tone of that news and the lead headline. The chart and the news of the
+  selected ticker sit underneath. The big chart is one key away: press `x`,
+  or set `split_layout = "chart"` under `[ui]` to start with it.
+- New view: `0` opens Radar, the tickers with more news than they usually
+  get, across the market or on your watchlist, over the last 24 or 4 hours.
+  `Enter` opens a ticker's news even if you do not follow it. Radar needs
+  an AlphAI key and trails live news by 60 minutes on the free plan.
+- Moving through the Split overview loads a feed only once the cursor rests
+  on a ticker, so a trip down the list no longer spends a request per row.
+- Tab names shorten before they turn into bare digits on mid-size terminals.
+
 ## 0.47.0 - 2026-12-21
 
 - On first launch, Split opens with a chart and your watchlist. You can

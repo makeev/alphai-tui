@@ -194,6 +194,8 @@ fn ticker_search_preserves_identity_when_new_names_reorder_matches() {
 #[test]
 fn ticker_search_render_keeps_names_quotes_and_freshness_readable() {
     let mut app = fake_app();
+    // The chart is under the results here, not a second list of tickers.
+    app.split_layout = crate::app::SplitLayout::Chart;
     app.data.get_mut("AAPL").unwrap().quote.name = Some("Apple Inc.".into());
     app.from_cache.insert("AAPL".into(), 1_700_000_000);
     app.errors.insert("MSFT".into(), "network error".into());

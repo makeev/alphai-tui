@@ -42,7 +42,10 @@ impl App {
                 // Slow terminals skip missed frames instead of catching up.
                 frames.painted(Instant::now());
             }
-            let deadline = frames.deadline(self.animation_interval(Instant::now()));
+            let mut deadline = frames.deadline(self.animation_interval(Instant::now()));
+            if let Some(rested) = self.feed_rest_until(Instant::now()) {
+                deadline = deadline.min(rested);
+            }
             tokio::select! {
                 event = events.next() => {
                     match event.transpose()? {

@@ -1,10 +1,10 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 
-use crate::app::{App, FeedKind};
+use crate::app::{App, FeedKind, SplitLayout};
 use crate::keymap::Action;
 use crate::ui::{Hint, View, ViewId};
-use crate::ui::{chart, news, table};
+use crate::ui::{chart, news, overview, table};
 
 /// Below this body height the news strip is dropped and the table and the
 /// chart share the row, so both keep usable space on tiny terminals.
@@ -24,9 +24,10 @@ impl View for SplitView {
     fn hints(&self) -> &'static [Hint] {
         const HINTS: &[Hint] = &[
             Hint::act(&[Action::Quit], "quit"),
-            Hint::fixed("tab/1-9", "view"),
+            Hint::fixed("tab/0-9", "view"),
             Hint::act(&[Action::Up, Action::Down], "select"),
             Hint::act(&[Action::PriceAlert], "alert"),
+            Hint::act(&[Action::CycleLayout], "layout"),
             Hint::act(&[Action::CycleScope], "scope"),
             Hint::act(
                 &[
@@ -59,9 +60,13 @@ impl View for SplitView {
         true
     }
 
-    /// The full-width chart gets 70% of the height, with the watchlist
-    /// and news strip sharing the remaining 30% below it.
+    /// The overview, or the chart layout: the full-width chart gets 70% of
+    /// the height, with the watchlist and news strip sharing the remaining
+    /// 30% below it.
     fn render(&self, f: &mut Frame, area: Rect, app: &mut App) {
+        if app.split_layout == SplitLayout::Overview {
+            return overview::render_overview(f, area, app, app.now());
+        }
         if area.height < NEWS_MIN_BODY_HEIGHT {
             let [left, right] =
                 Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)])

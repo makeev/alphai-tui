@@ -266,7 +266,7 @@ fn earnings_steps_tickers_from_its_title() {
 #[test]
 fn the_header_names_settings_and_help() {
     let mut app = fake_app();
-    let screen = draw(&mut app, 160, 40);
+    let screen = draw(&mut app, 170, 40);
     let header = screen.lines().next().unwrap();
     assert!(header.contains("alphai: key set"), "{header}");
     assert!(
@@ -276,7 +276,7 @@ fn the_header_names_settings_and_help() {
     press(&mut app, Button::Key(Action::Help));
     assert!(app.help.open);
     app.help.open = false;
-    draw(&mut app, 160, 40);
+    draw(&mut app, 170, 40);
     press(&mut app, Button::Key(Action::Settings));
     assert!(app.settings.open);
 
@@ -292,7 +292,7 @@ fn the_header_names_settings_and_help() {
 fn the_header_points_a_keyless_reader_at_the_plate() {
     let mut app = fake_app();
     app.alphai_enabled = false;
-    let screen = draw(&mut app, 160, 40);
+    let screen = draw(&mut app, 170, 40);
     let header = screen.lines().next().unwrap();
     assert!(header.contains("alphai: no key  s  settings"), "{header}");
     assert!(!header.contains("(s)"), "{header}");
@@ -309,6 +309,7 @@ fn connect_follows_the_open_binding_and_clicks_in_each_keyless_panel() {
         ui::ViewId::Insider,
         ui::ViewId::Earnings,
         ui::ViewId::Calendar,
+        ui::ViewId::Radar,
     ] {
         app.view_idx = ui::view_index(view);
         let screen = draw(&mut app, 80, 24);

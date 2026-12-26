@@ -19,6 +19,7 @@ impl App {
             .unwrap_or_default();
         self.prompt = Prompt {
             open: true,
+            suggested: false,
             kind: PromptKind::Alert,
             input,
             target,

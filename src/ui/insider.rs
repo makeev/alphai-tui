@@ -57,6 +57,10 @@ impl View for InsiderView {
         "Insider"
     }
 
+    fn short_title(&self) -> &'static str {
+        "Ins"
+    }
+
     fn hints(&self) -> &'static [Hint] {
         const HINTS: &[Hint] = &[
             Hint::act(&[Action::Quit], "quit"),

@@ -117,7 +117,13 @@ impl View for NewsView {
         // list over card); a terminal too narrow for two readable panes drops
         // the card, v still opens the fullscreen one. The side list drops the
         // novelty column; the card carries it in its meta.
-        let panes = panes(app.news_layout, scope, main);
+        // A ticker opened from the Radar may have no price here, and its
+        // chart would never load.
+        let layout = match app.news_layout {
+            NewsLayout::Chart if !app.is_polled(app.selected_symbol()) => NewsLayout::Side,
+            layout => layout,
+        };
+        let panes = panes(layout, scope, main);
         // v in the chart layout reads in place instead of over the screen:
         // the chart stays on top, the card takes the list's room and the
         // card's width below it. The overlay state (open, scroll, the keys it
@@ -566,6 +572,7 @@ pub(super) fn render_connect(f: &mut Frame, area: Rect, app: &mut App, title: &s
         ViewId::Insider => "Insider purchases and sales from SEC Form 4",
         ViewId::Earnings => "Quarterly results and key metrics",
         ViewId::News => "Scored headlines and analysis for your watchlist",
+        ViewId::Radar => "Which tickers get more news than they usually do",
         _ => "News, SEC filings and earnings",
     };
     if inner.height >= 3 && description.width() <= usize::from(inner.width) {

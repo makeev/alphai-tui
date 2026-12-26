@@ -127,6 +127,11 @@ impl App {
                     self.move_insider_person(dir.into());
                     before != self.insider_person
                 }
+                ListKind::Radar => {
+                    let before = self.radar_row();
+                    self.move_radar(dir.into());
+                    before != self.radar_row()
+                }
                 ListKind::NewsStrip | ListKind::Categories | ListKind::TickerSearch => false,
             };
         }
@@ -160,6 +165,9 @@ impl App {
             Button::InsiderWindow(window) => self.insider_chart = window,
             Button::SummaryLayout(layout) => self.summary_layout = layout,
             Button::SummaryOrder(order) => self.summary_order = order,
+            Button::SplitLayout(layout) => self.split_layout = layout,
+            Button::RadarScope(scope) => self.set_radar_scope(scope),
+            Button::RadarWindow(window) => self.radar_window = window,
         }
     }
 
@@ -263,6 +271,14 @@ impl App {
                     return false;
                 }
                 self.insider_person = row;
+                true
+            }
+            ListKind::Radar => {
+                let rows = self.radar_slot().map_or(0, |s| s.data.results.len());
+                if row >= rows || self.radar_row() == Some(row) {
+                    return false;
+                }
+                self.choose_radar_row(row);
                 true
             }
             ListKind::NewsStrip => {

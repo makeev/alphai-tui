@@ -281,6 +281,10 @@ pub struct UiConfig {
     /// Startup layout of the Summary view: "cards" (default), "heatmap" or
     /// "compare"; the x key cycles it live.
     pub summary_layout: Option<String>,
+    /// Startup layout of the Split view: "overview" (default), the whole
+    /// watchlist with its news, or "chart", the selected ticker's chart
+    /// over the list; the x key switches it live.
+    pub split_layout: Option<String>,
     /// How long fetched AlphAI data (news, sentiment, insider) stays fresh
     /// before the visible view re-fetches it. Seconds; raw i64 for the same
     /// warning-not-error reason as the scores.
@@ -437,6 +441,7 @@ pub struct UiDefaults {
     pub insider_chart: InsiderChartWindow,
     pub insider_decision: crate::insider_decision::InsiderDecision,
     pub summary_layout: crate::app::SummaryLayout,
+    pub split_layout: crate::app::SplitLayout,
     pub alphai_ttl: Duration,
 }
 
@@ -458,6 +463,7 @@ impl Default for UiDefaults {
             insider_chart: InsiderChartWindow::default(),
             insider_decision: Default::default(),
             summary_layout: Default::default(),
+            split_layout: Default::default(),
             alphai_ttl: alphai::CACHE_TTL,
         }
     }
@@ -790,6 +796,14 @@ fn resolve_ui(raw: Option<&UiConfig>, warnings: &mut Vec<String>) -> UiDefaults 
             Some(l) => out.summary_layout = l,
             None => warnings.push(format!(
                 "[ui] summary_layout: unknown \"{layout}\" (cards, heatmap or compare), keeping cards"
+            )),
+        }
+    }
+    if let Some(layout) = &raw.split_layout {
+        match crate::app::SplitLayout::from_name(layout) {
+            Some(l) => out.split_layout = l,
+            None => warnings.push(format!(
+                "[ui] split_layout: unknown \"{layout}\" (overview or chart), keeping overview"
             )),
         }
     }
@@ -1374,6 +1388,7 @@ avg_price = 100
                 insider_chart: Some("12m".into()),
                 insider_decision: Some("routine".into()),
                 summary_layout: Some("heatmap".into()),
+                split_layout: Some("chart".into()),
                 alphai_ttl_secs: Some(120),
                 quote_rail: Some(false),
                 bare: Some(true),

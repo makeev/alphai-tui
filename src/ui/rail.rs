@@ -156,6 +156,10 @@ fn head(app: &App, symbol: &str, width: u16) -> Vec<Span<'static>> {
         None if app.errors.contains_key(symbol) => {
             out.push(Span::styled("error", Style::new().fg(theme.error)));
         }
+        // A ticker out of the radar: nothing is on its way.
+        None if !symbol.is_empty() && !app.is_polled(symbol) => {
+            out.push(Span::styled("not on the watchlist", theme.subtle()));
+        }
         None => out.push(Span::styled("…", theme.subtle())),
     }
     out

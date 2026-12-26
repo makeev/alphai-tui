@@ -38,7 +38,7 @@ const MARKER: u16 = 2;
 
 static HINTS: &[Hint] = &[
     Hint::act(&[Action::Quit], "quit"),
-    Hint::fixed("tab/1-9", "view"),
+    Hint::fixed("tab/0-9", "view"),
     Hint::act(&[Action::Up, Action::Down], "select"),
     Hint::act(&[Action::PriceAlert], "alert"),
     Hint::act(&[Action::Position], "position"),
@@ -55,6 +55,10 @@ impl View for PortfolioView {
 
     fn title(&self) -> &'static str {
         "Portfolio"
+    }
+
+    fn short_title(&self) -> &'static str {
+        "Port"
     }
 
     fn hints(&self) -> &'static [Hint] {

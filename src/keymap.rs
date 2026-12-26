@@ -413,7 +413,8 @@ fn named_key(name: &str) -> Option<KeyCode> {
 
 /// The keys `[keybindings]` may not touch: Ctrl-C (the force quit that
 /// survives any keymap), Esc (quit or close, always works) and the plain
-/// 1-9 digits (positional, matching the numbered header pills).
+/// 1-9 digits (positional, matching the numbered header pills). `0` came
+/// later and stays bindable, so a config that already used it keeps it.
 fn is_reserved(c: &KeyCombo) -> bool {
     match c.code {
         KeyCode::Esc => true,

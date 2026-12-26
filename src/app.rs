@@ -167,6 +167,8 @@ pub struct Prompt {
     pub open: bool,
     pub kind: PromptKind,
     pub input: String,
+    /// The input is an offer nobody typed: the first letter replaces it.
+    pub suggested: bool,
     /// The fixed ticker a position or alert applies to.
     pub target: String,
     /// Set for the cases the prompt itself can rule on, such as a symbol
@@ -288,6 +290,18 @@ pub struct EarningsSlot {
     pub fetched: Instant,
 }
 
+/// One radar reading, the tickers it was asked about (none for the whole
+/// market) and when it landed.
+pub struct RadarSlot {
+    pub data: alphai::radar::Snapshot,
+    pub tickers: Vec<String>,
+    pub fetched: Instant,
+    /// `r` asked for a new one: this stays on screen until it lands.
+    pub renew: bool,
+    /// The watchlist was longer than one request takes.
+    pub cut: bool,
+}
+
 /// The last successful macro response and its requested UTC date window.
 pub struct CalendarSlot {
     pub events: Vec<alphai::CalendarEvent>,
@@ -321,6 +335,41 @@ impl SummaryLayout {
             Self::Cards => "cards",
             Self::Heatmap => "heatmap",
             Self::Compare => "compare",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|l| l.name().eq_ignore_ascii_case(name.trim()))
+    }
+}
+
+/// What the Split view opens on (`x` cycles it, `[ui] split_layout` starts
+/// it): the whole watchlist with each ticker's news beside its price, or
+/// the selected ticker's chart with the list under it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SplitLayout {
+    #[default]
+    Overview,
+    Chart,
+}
+
+impl SplitLayout {
+    pub const ALL: [Self; 2] = [Self::Overview, Self::Chart];
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Overview => Self::Chart,
+            Self::Chart => Self::Overview,
+        }
+    }
+
+    /// The name `[ui] split_layout` spells it with, and its pill.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Overview => "overview",
+            Self::Chart => "chart",
         }
     }
 
@@ -535,6 +584,7 @@ pub struct App {
     pub news_layout: NewsLayout,
     pub summary_layout: SummaryLayout,
     pub summary_order: SummaryOrder,
+    pub split_layout: SplitLayout,
     /// Group ticker and market news by story; changed on Save in settings.
     pub collapse_news: bool,
     /// Requests still in flight when grouping changed. Their replies must
@@ -591,6 +641,21 @@ pub struct App {
     /// The macro calendar window and when it landed. One market-wide payload
     /// for every ticker, so it is not keyed by symbol.
     pub calendar: Option<CalendarSlot>,
+    /// Radar readings by scope and window (`alphai::radar_key`). The Split
+    /// overview and the Radar view share them, so moving between the two
+    /// costs no request while a reading is fresh.
+    pub radar: HashMap<String, RadarSlot>,
+    pub radar_scope: alphai::RadarScope,
+    pub radar_window: alphai::RadarWindow,
+    /// The Radar view's cursor, by ticker: the rows change order with every
+    /// reading. None until it is moved.
+    pub radar_ticker: Option<String>,
+    /// Where the cursor was on the visit before, for a selection the
+    /// reading does not have.
+    radar_last: Option<String>,
+    /// The overview's list fills the screen and no feed is drawn.
+    pub(crate) overview_bare: bool,
+    pub radar_state: TableState,
     pub calendar_selection: ui::calendar::Selection,
     pub calendar_state: TableState,
     pub(crate) calendar_refresh_requested: bool,
@@ -649,6 +714,9 @@ pub struct App {
     /// The poll interval the poller re-reads before every sleep; the
     /// settings screen edits it live.
     every: SharedEvery,
+    /// When the cursor last moved to another ticker, for the feed fetch
+    /// that waits for it to rest (`feeds::FEED_REST`).
+    ticker_moved: Option<Instant>,
     inflight: HashSet<String>,
     alphai_tx: UnboundedSender<alphai::Cmd>,
     rx: UnboundedReceiver<SourceEvent>,
@@ -717,6 +785,7 @@ impl App {
             news_layout: init.ui.news_layout,
             summary_layout: init.ui.summary_layout,
             summary_order: SummaryOrder::default(),
+            split_layout: init.ui.split_layout,
             collapse_news: init.ui.collapse_news,
             discarded_news_requests: HashSet::new(),
             news_min_score: init.ui.news_min_score,
@@ -735,6 +804,13 @@ impl App {
             bare: init.ui.bare,
             earnings: HashMap::new(),
             calendar: None,
+            radar: HashMap::new(),
+            radar_scope: Default::default(),
+            radar_window: Default::default(),
+            radar_ticker: None,
+            radar_last: None,
+            overview_bare: false,
+            radar_state: TableState::default(),
             calendar_selection: ui::calendar::Selection::default(),
             calendar_state: TableState::default(),
             calendar_refresh_requested: false,
@@ -763,6 +839,7 @@ impl App {
             source: init.source,
             params: init.params,
             every: init.every,
+            ticker_moved: None,
             inflight: HashSet::new(),
             alphai_tx: init.alphai_tx,
             rx: init.rx,
@@ -1120,6 +1197,11 @@ impl App {
             return false;
         }
         let Some(action) = self.keymap.resolve(&key) else {
+            // The tenth view. Unlike 1-9 the digit was never reserved, so a
+            // config that binds it to something keeps its binding.
+            if key.code == KeyCode::Char('0') && key.modifiers.is_empty() {
+                self.switch_view(ui::view_index(ui::ViewId::Radar));
+            }
             return false;
         };
         self.run_action(action)
@@ -1139,7 +1221,45 @@ impl App {
         let insider_view = self.view_id() == ui::ViewId::Insider;
         let insider_people = insider_view && self.insider_people;
         let summary_view = self.view_id() == ui::ViewId::Summary;
+        let radar_view = ui::VIEWS[self.view_idx].shows_radar();
         match action {
+            // Radar: a row that is not watched yet is what `a` most likely
+            // means, so the prompt opens on it.
+            Action::AddTicker if radar_view => {
+                let ticker = self.focused_symbol();
+                let input = if self.symbols.contains(&ticker) {
+                    String::new()
+                } else {
+                    ticker
+                };
+                self.prompt = Prompt {
+                    open: true,
+                    suggested: !input.is_empty(),
+                    input,
+                    ..Default::default()
+                };
+            }
+            // It lists the market or the watchlist and draws no chart, so f
+            // and t pick whose news and how far back.
+            Action::CycleScope if radar_view && self.alphai_enabled => {
+                self.set_radar_scope(self.radar_scope.next())
+            }
+            Action::NextPreset | Action::PrevPreset if radar_view => {
+                self.radar_window = self.radar_window.next()
+            }
+            Action::Up if radar_view => self.move_radar(-1),
+            Action::Down if radar_view => self.move_radar(1),
+            Action::PageUp if radar_view => self.move_radar(-10),
+            Action::PageDown if radar_view => self.move_radar(10),
+            // Into the ticker's own feed, watched or not: the stories the
+            // reading counted, with their scores and cards.
+            Action::Open if radar_view && self.alphai_enabled => {
+                if let Some(row) = self.radar_row() {
+                    self.choose_radar_row(row);
+                    self.news_scope = NewsScope::Ticker;
+                    self.switch_view(ui::view_index(ui::ViewId::News));
+                }
+            }
             Action::Quit => return true,
             Action::AddTicker => {
                 self.prompt = Prompt {
@@ -1207,6 +1327,9 @@ impl App {
             }
             // Summary: x picks the layout, f the order; the cursor walks the
             // tickers in the order on screen.
+            Action::CycleLayout if self.view_id() == ui::ViewId::Split => {
+                self.split_layout = self.split_layout.next()
+            }
             Action::CycleLayout if summary_view => self.summary_layout = self.summary_layout.next(),
             Action::CycleScope if summary_view => self.summary_order = self.summary_order.next(),
             Action::Up if summary_view => self.move_summary(-1),
@@ -1378,6 +1501,10 @@ impl App {
             PromptKind::Position | PromptKind::Alert => Some(32),
             PromptKind::AlphaiKey => None,
         };
+        if self.prompt.suggested && matches!(key.code, KeyCode::Char(_)) {
+            self.prompt.input.clear();
+        }
+        self.prompt.suggested = false;
         match key.code {
             KeyCode::Esc => self.prompt = Prompt::default(),
             KeyCode::Enter => match self.commit_prompt() {
@@ -1456,6 +1583,7 @@ impl App {
             .unwrap_or_default();
         self.prompt = Prompt {
             open: true,
+            suggested: false,
             kind: PromptKind::Position,
             input,
             target,
@@ -1482,6 +1610,11 @@ impl App {
         {
             return p.symbol.clone();
         }
+        if self.view_id() == ui::ViewId::Radar
+            && let Some(reading) = self.radar_reading()
+        {
+            return reading.ticker.clone();
+        }
         self.selected_symbol().to_string()
     }
 
@@ -1505,10 +1638,15 @@ impl App {
         let Some(p) = self.positions.get(self.portfolio_selected) else {
             return;
         };
-        if let Some(at) = self.watchlist_index(&p.symbol) {
+        self.follow_ticker(p.symbol.clone());
+    }
+
+    /// Puts the ticker views on `symbol`, on the watchlist or not.
+    fn follow_ticker(&mut self, symbol: String) {
+        if let Some(at) = self.watchlist_index(&symbol) {
             self.select_symbol(at);
         } else {
-            self.off_watchlist = Some(p.symbol.clone());
+            self.off_watchlist = Some(symbol);
             self.reset_ticker_state();
         }
     }
@@ -1634,6 +1772,16 @@ impl App {
             return;
         };
         let gone = self.symbols.remove(idx);
+        if !self.symbols.contains(&gone) {
+            // The watchlist's readings count and list what is watched.
+            for window in alphai::RadarWindow::ALL {
+                let key = alphai::radar_key(alphai::RadarScope::Watchlist, window);
+                if let Some(slot) = self.radar.get_mut(&key) {
+                    slot.tickers.retain(|t| *t != gone);
+                    slot.data.results.retain(|r| r.ticker != gone);
+                }
+            }
+        }
         self.sync_shared_symbols();
         self.persist_watchlist(config::Edit::Unwatch(gone.clone()));
         // Prices are cheap to fetch again; the AlphAI feeds are not, so
@@ -1653,8 +1801,21 @@ impl App {
     }
 
     /// Search results and clicks on rail tickers make an explicit choice.
-    /// In Portfolio, show the matching holding or chart an unheld ticker.
+    /// In Portfolio, show the matching holding or chart an unheld ticker;
+    /// in Radar, its row or, with none in the reading, its chart.
     fn choose_watchlist_row(&mut self, idx: usize) {
+        if self.view_id() == ui::ViewId::Radar
+            && let Some(slot) = self.radar_slot()
+        {
+            let rows = &slot.data.results;
+            match rows.iter().position(|r| r.ticker == self.symbols[idx]) {
+                Some(row) => self.choose_radar_row(row),
+                None => {
+                    self.radar_ticker = None;
+                    self.switch_view(ui::view_index(ui::ViewId::Chart));
+                }
+            }
+        }
         if self.view_id() == ui::ViewId::Portfolio {
             if let Some(position) = self
                 .positions
@@ -1697,6 +1858,7 @@ impl App {
     }
 
     fn reset_ticker_state(&mut self) {
+        self.ticker_moved = Some(Instant::now());
         self.earnings_target = None;
         self.news_selected = 0;
         self.card_scroll = 0;
@@ -1711,6 +1873,11 @@ impl App {
     /// counts this list for the same reason.
     pub fn polled_symbols(&self) -> Vec<String> {
         portfolio::polled_symbols(&self.symbols, &self.positions)
+    }
+
+    /// Whether prices are fetched for `symbol` at all.
+    pub(crate) fn is_polled(&self, symbol: &str) -> bool {
+        self.symbols.iter().any(|s| s == symbol) || self.position(symbol).is_some()
     }
 
     fn sync_shared_symbols(&mut self) {
@@ -1838,6 +2005,27 @@ impl App {
             } else if self.view_id() == ViewId::Portfolio {
                 // The initial row counts too, even without a cursor move.
                 self.follow_portfolio_row();
+            } else if self.view_id() == ViewId::Radar
+                && let Some(ticker) = self.radar_ticker.clone()
+                && ticker != self.selected_symbol()
+                && self
+                    .radar_slot()
+                    .is_some_and(|slot| slot.data.reading(&ticker).is_some())
+            {
+                // Only a row someone chose: Tab passes through this view on
+                // its way around and must not change the ticker.
+                self.follow_ticker(ticker);
+            }
+            if self.radar_ticker.is_some() {
+                self.radar_last = self.radar_ticker.take();
+            }
+            // A ticker out of the radar has news and filings but no price:
+            // only watched and held ones are polled, and a chart of it
+            // would say loading for good.
+            if matches!(ui::VIEWS[idx].id(), ViewId::Split | ViewId::Chart)
+                && !self.is_polled(self.selected_symbol())
+            {
+                self.select_symbol(self.selected);
             }
             self.view_idx = idx;
             self.news_selected = 0;
@@ -1933,6 +2121,55 @@ impl App {
             }
         }
         false
+    }
+
+    /// The reading the Radar view shows, once it has landed.
+    pub(crate) fn radar_slot(&self) -> Option<&RadarSlot> {
+        self.radar
+            .get(&alphai::radar_key(self.radar_scope, self.radar_window))
+    }
+
+    /// The Radar row under the cursor: the one chosen on this visit, else
+    /// the ticker selected elsewhere, else where the cursor was last time,
+    /// else the top of the list.
+    pub(crate) fn radar_row(&self) -> Option<usize> {
+        let rows = &self.radar_slot()?.data.results;
+        let at = |ticker: &str| rows.iter().position(|r| r.ticker == ticker);
+        self.radar_ticker
+            .as_deref()
+            .and_then(at)
+            .or_else(|| at(self.selected_symbol()))
+            .or_else(|| self.radar_last.as_deref().and_then(at))
+            .or((!rows.is_empty()).then_some(0))
+    }
+
+    pub(crate) fn radar_reading(&self) -> Option<&alphai::radar::Reading> {
+        self.radar_slot()?.data.results.get(self.radar_row()?)
+    }
+
+    pub(crate) fn choose_radar_row(&mut self, row: usize) {
+        if let Some(ticker) = self
+            .radar_slot()
+            .and_then(|slot| slot.data.results.get(row))
+            .map(|r| r.ticker.clone())
+        {
+            self.radar_ticker = Some(ticker);
+        }
+    }
+
+    pub(crate) fn move_radar(&mut self, delta: isize) {
+        let Some(row) = self.radar_row() else {
+            return;
+        };
+        let last = self
+            .radar_slot()
+            .map_or(0, |slot| slot.data.results.len().saturating_sub(1));
+        self.choose_radar_row(row.saturating_add_signed(delta).min(last));
+    }
+
+    /// Whose news the Radar lists, from `f` or a click on its pill.
+    pub(crate) fn set_radar_scope(&mut self, scope: alphai::RadarScope) {
+        self.radar_scope = scope;
     }
 
     /// ↑↓ in Summary: the next ticker in the order the view shows them.

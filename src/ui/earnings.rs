@@ -65,6 +65,10 @@ impl View for EarningsView {
         "Earnings"
     }
 
+    fn short_title(&self) -> &'static str {
+        "Earn"
+    }
+
     fn hints(&self) -> &'static [Hint] {
         const HINTS: &[Hint] = &[
             Hint::act(&[Action::Quit], "quit"),

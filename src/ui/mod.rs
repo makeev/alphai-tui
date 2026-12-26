@@ -12,8 +12,10 @@ pub mod insider_chart;
 pub mod keycap;
 pub mod news;
 pub mod news_marks;
+pub mod overview;
 pub mod portfolio;
 pub mod prompt;
+pub mod radar;
 pub mod rail;
 pub mod settings;
 pub mod split;
@@ -46,11 +48,12 @@ pub enum ViewId {
     Summary,
     Portfolio,
     Calendar,
+    Radar,
 }
 
 /// One footer hint: the keys of `actions` (looked up in the live keymap so
 /// the footer always shows what is actually bound) plus a short label.
-/// `fixed` names keys outside the keymap (the positional 1-9 digits).
+/// `fixed` names keys outside the keymap (the positional digits).
 pub struct Hint {
     pub actions: &'static [Action],
     pub fixed: &'static str,
@@ -79,7 +82,7 @@ impl Hint {
 /// default; Table uses it as is).
 pub static DEFAULT_HINTS: &[Hint] = &[
     Hint::act(&[Action::Quit], "quit"),
-    Hint::fixed("tab/1-9", "view"),
+    Hint::fixed("tab/0-9", "view"),
     Hint::act(&[Action::Up, Action::Down], "select"),
     Hint::act(&[Action::PriceAlert], "alert"),
     Hint::act(&[Action::AddTicker], "add"),
@@ -98,6 +101,11 @@ pub static DEFAULT_HINTS: &[Hint] = &[
 pub trait View: Sync {
     fn id(&self) -> ViewId;
     fn title(&self) -> &'static str;
+
+    /// The title in a header with no room for the full ones.
+    fn short_title(&self) -> &'static str {
+        self.title()
+    }
 
     /// Footer hints while this view is active; keys render from the keymap.
     fn hints(&self) -> &'static [Hint] {
@@ -139,18 +147,27 @@ pub trait View: Sync {
         false
     }
 
+    /// The news activity of the market or the watchlist, one reading for
+    /// the whole list.
+    fn shows_radar(&self) -> bool {
+        false
+    }
+
     /// Split only needs a key for its news strip. These views need one
     /// for the whole body, including their list controls.
     fn requires_alphai(&self) -> bool {
-        self.navigates_articles() || self.shows_earnings() || self.shows_calendar()
+        self.navigates_articles()
+            || self.shows_earnings()
+            || self.shows_calendar()
+            || self.shows_radar()
     }
 
     fn render(&self, f: &mut Frame, area: Rect, app: &mut App);
 }
 
 /// Register new display modes here. Order defines the tab cycle and the
-/// 1..9 hotkeys.
-pub static VIEWS: [&dyn View; 9] = [
+/// digits: 1 to 9, then 0 for the tenth, the way the keys sit in a row.
+pub static VIEWS: [&dyn View; 10] = [
     &split::SplitView,
     &news::NewsView,
     &table::TableView,
@@ -163,7 +180,13 @@ pub static VIEWS: [&dyn View; 9] = [
     &summary::SummaryView,
     &portfolio::PortfolioView,
     &calendar::CalendarView,
+    &radar::RadarView,
 ];
+
+/// The digit that opens the view at `idx`.
+pub fn view_digit(idx: usize) -> usize {
+    (idx + 1) % 10
+}
 
 /// Index of a view in `VIEWS`. Every `ViewId` is registered exactly once
 /// (the tests enforce it), so this is total.
@@ -324,11 +347,20 @@ type Header = (
     Vec<(Rect, hits::Button)>,
 );
 
+/// How the header names the views it has room for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Names {
+    Full,
+    Short,
+    Digits,
+}
+
 fn header_line(app: &App, area: Rect) -> Header {
     let width = area.width as usize;
     let theme = &app.theme;
-    // The view pills, named or by number only.
-    let views = |compact: bool| {
+    // The view pills: named, named short, or by number only. The active
+    // one always has its full name.
+    let views = |names: Names| {
         let mut spans = vec![Span::styled(
             " alphai-tui ",
             Style::new().bold().fg(theme.accent),
@@ -341,14 +373,12 @@ fn header_line(app: &App, area: Rect) -> Header {
             } else {
                 theme.subtle()
             };
-            let label = if compact && !active {
-                if width < 80 {
-                    format!(" {}", i + 1)
-                } else {
-                    format!(" {} ", i + 1)
-                }
-            } else {
-                format!(" {}:{} ", i + 1, view.title())
+            let digit = view_digit(i);
+            let label = match names {
+                Names::Digits if !active && width < 80 => format!(" {digit}"),
+                Names::Digits if !active => format!(" {digit} "),
+                Names::Short if !active => format!(" {digit}:{} ", view.short_title()),
+                _ => format!(" {digit}:{} ", view.title()),
             };
             let x = spans.iter().map(Span::width).sum::<usize>() as u16;
             let w = Span::raw(&label).width() as u16;
@@ -398,16 +428,19 @@ fn header_line(app: &App, area: Rect) -> Header {
         (spans, pills)
     };
     let forms = [
-        (false, Some(true), true),
-        (false, Some(false), true),
-        (true, Some(true), true),
-        (true, Some(false), true),
-        (true, Some(false), false),
-        (true, None, false),
+        (Names::Full, Some(true), true),
+        (Names::Full, Some(false), true),
+        (Names::Full, Some(false), false),
+        (Names::Short, Some(false), true),
+        (Names::Short, Some(false), false),
+        (Names::Digits, Some(true), true),
+        (Names::Digits, Some(false), true),
+        (Names::Digits, Some(false), false),
+        (Names::Digits, None, false),
     ];
     let width_of = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
-    for (compact, keys, with_state) in forms {
-        let (mut spans, pills) = views(compact);
+    for (names, keys, with_state) in forms {
+        let (mut spans, pills) = views(names);
         let (right, right_pills) = status(keys, with_state);
         let used = width_of(&spans);
         let right_w = width_of(&right);
@@ -419,7 +452,7 @@ fn header_line(app: &App, area: Rect) -> Header {
             return (Paragraph::new(Line::from(spans)), pills, buttons);
         }
     }
-    let (spans, pills) = views(true);
+    let (spans, pills) = views(Names::Digits);
     (Paragraph::new(Line::from(spans)), pills, Vec::new())
 }
 
@@ -445,7 +478,7 @@ fn hint_spans(app: &App) -> (Vec<Span<'static>>, keycap::Pills) {
         .collect();
     const SETUP_HINTS: &[Hint] = &[
         Hint::act(&[Action::Quit], "quit"),
-        Hint::fixed("tab/1-9", "view"),
+        Hint::fixed("tab/0-9", "view"),
         Hint::act(&[Action::Settings], "settings"),
         Hint::act(&[Action::Help], "help"),
     ];

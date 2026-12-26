@@ -7,6 +7,8 @@ mod keycaps;
 mod motion;
 mod mouse;
 mod news_collapse;
+mod overview;
+mod radar;
 mod summary;
 mod themes;
 mod ticker_search;
@@ -1317,6 +1319,7 @@ fn split_and_chart_views_draw_the_same_bars() {
     let chart = render_sized(&mut app, 120, 40);
     assert!(!chart.contains(" of 30 bars "), "screen:\n{chart}");
     app.view_idx = ui::view_index(ui::ViewId::Split);
+    app.split_layout = crate::app::SplitLayout::Chart;
     let split = render_sized(&mut app, 120, 40);
     assert!(!split.contains(" of 30 bars "), "screen:\n{split}");
     let narrow = render_sized(&mut app, 60, 40);
@@ -1897,6 +1900,7 @@ fn range_switch_keeps_news_bundle() {
 #[test]
 fn split_view_combines_table_chart_and_news() {
     let mut app = fake_app();
+    app.split_layout = crate::app::SplitLayout::Chart;
     app.view_idx = ui::view_index(ui::ViewId::Split);
     app.feeds.insert(
         "AAPL".into(),
@@ -1924,16 +1928,19 @@ fn split_without_a_key_keeps_the_chart_and_watchlist_visible() {
     let mut app = fake_app();
     app.alphai_enabled = false;
     app.view_idx = ui::view_index(ui::ViewId::Split);
-    for (width, height) in [(80, 24), (110, 32), (160, 45)] {
-        let screen = render_sized(&mut app, width, height);
-        assert!(
-            screen.contains("Watchlist") && has_candles(&screen),
-            "{screen}"
-        );
-        assert!(
-            screen.contains("alphai.io") && screen.contains("Connect AlphAI"),
-            "{screen}"
-        );
+    for layout in crate::app::SplitLayout::ALL {
+        app.split_layout = layout;
+        for (width, height) in [(80, 24), (110, 32), (160, 45)] {
+            let screen = render_sized(&mut app, width, height);
+            assert!(
+                screen.contains("Watchlist") && has_candles(&screen),
+                "{layout:?}\n{screen}"
+            );
+            assert!(
+                screen.contains("alphai.io") && screen.contains("Connect AlphAI"),
+                "{layout:?}\n{screen}"
+            );
+        }
     }
     press(&mut app, KeyCode::Char('s'));
     assert!(app.settings.open && !app.settings.editing && app.settings.cursor == 0);
@@ -1984,9 +1991,10 @@ fn view_ids_are_unique_and_indexable() {
 #[test]
 fn footer_shows_bound_keys() {
     let mut app = fake_app();
+    app.split_layout = crate::app::SplitLayout::Chart;
     let screen = render(&mut app);
     assert!(screen.contains("q  quit"), "screen:\n{screen}");
-    assert!(screen.contains("tab/1-9  view"), "screen:\n{screen}");
+    assert!(screen.contains("tab/0-9  view"), "screen:\n{screen}");
     assert!(screen.contains("↑↓  select"), "screen:\n{screen}");
     // The chart's own keys sit on its toolbar this frame, so the footer
     // leaves them out rather than naming them twice.
@@ -4656,6 +4664,8 @@ fn first_run_with_a_key_goes_straight_to_the_split_feed() {
     assert!(!render(&mut app).contains("Connect AlphAI"));
     cache_empty_calendar(&mut app);
     app.ensure_alphai_data();
+    // The overview's one request for every ticker, then the first one's feed.
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchRadar(r)) if r.tickers == ["AAPL"]));
     assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchNews {
         symbol: Some(s), ..
     }) if s == "AAPL"));
@@ -4703,6 +4713,7 @@ fn connecting_saves_just_the_masked_key_and_waits_for_the_worker() {
     app.apply_alphai(alphai::Event::KeyChanged);
     cache_empty_calendar(&mut app);
     app.ensure_alphai_data();
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchRadar(r)) if r.tickers == ["NVDA"]));
     assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchNews {
         symbol: Some(s), ..
     }) if s == "NVDA"));

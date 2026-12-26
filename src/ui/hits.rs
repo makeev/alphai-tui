@@ -24,6 +24,8 @@ pub enum ListKind {
     Portfolio,
     /// The Insider view's people mode: one row per reporting owner.
     People,
+    /// The Radar list, by row of the reading.
+    Radar,
     /// Rows of the agenda table, including its separators: the row index
     /// maps through `Hits::calendar_rows` to an agenda index.
     Calendar,
@@ -68,6 +70,12 @@ pub enum Button {
     SummaryLayout(crate::app::SummaryLayout),
     /// The Summary order pill.
     SummaryOrder(crate::app::SummaryOrder),
+    /// The Split layout pill.
+    SplitLayout(crate::app::SplitLayout),
+    /// The Radar's scope pill: the market or the watchlist.
+    RadarScope(crate::alphai::RadarScope),
+    /// The Radar's window pill.
+    RadarWindow(crate::alphai::RadarWindow),
 }
 
 impl Button {
@@ -77,14 +85,16 @@ impl Button {
         use crate::keymap::Action;
         Some(match self {
             Self::Key(action) => action,
-            Self::Preset(_) => Action::NextPreset,
+            Self::Preset(_) | Self::RadarWindow(_) => Action::NextPreset,
             Self::NewsScope(_)
             | Self::CalendarFilter(_)
             | Self::InsiderFilter(_)
+            | Self::RadarScope(_)
             | Self::SummaryOrder(_) => Action::CycleScope,
-            Self::NewsLayout(_) | Self::InsiderPeople(_) | Self::SummaryLayout(_) => {
-                Action::CycleLayout
-            }
+            Self::NewsLayout(_)
+            | Self::InsiderPeople(_)
+            | Self::SplitLayout(_)
+            | Self::SummaryLayout(_) => Action::CycleLayout,
             Self::InsiderWindow(_) => Action::InsiderChart,
             Self::Score(-1) => Action::ScoreDown,
             Self::Score(1) => Action::ScoreUp,

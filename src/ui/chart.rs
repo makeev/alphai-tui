@@ -35,7 +35,7 @@ impl View for ChartView {
     fn hints(&self) -> &'static [Hint] {
         const HINTS: &[Hint] = &[
             Hint::act(&[Action::Quit], "quit"),
-            Hint::fixed("tab/1-9", "view"),
+            Hint::fixed("tab/0-9", "view"),
             Hint::act(&[Action::Up, Action::Down], "select"),
             Hint::act(&[Action::PriceAlert], "alert"),
             // One grouped hint, like the split view: five separate ones no
@@ -127,6 +127,10 @@ fn render_chart_with(
     let Some(data) = app.data.get(&symbol) else {
         let msg = match app.errors.get(&symbol) {
             Some(e) => Line::from(format!("{symbol}: {e}")).style(Style::new().fg(app.theme.error)),
+            None if !app.is_polled(&symbol) => {
+                Line::from(format!("{symbol}: no price, it is not on the watchlist"))
+                    .style(app.theme.subtle())
+            }
             None => Line::from(format!("{symbol}: loading…")).style(app.theme.subtle()),
         };
         f.render_widget(

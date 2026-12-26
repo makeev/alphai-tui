@@ -1,0 +1,471 @@
+{
+ "snapshot_id": "dd5c55fa71881bdbbb69c36b48ba017969d9394be5ce296dc983958126985eec",
+ "as_of": "2026-12-25T19:43:03Z",
+ "window": "24h",
+ "universe": 6144,
+ "total": 11,
+ "access": {
+  "tier": "free",
+  "delay_seconds": 3600,
+  "scope": "market",
+  "watchlist_count": null,
+  "watchlist_limit": null
+ },
+ "summary": {
+  "active_tickers": 412,
+  "scored_tickers": 298,
+  "elevated_tickers": 2,
+  "verified_candidates": 0,
+  "collection_unverified": 412
+ },
+ "event_context": {
+  "status": "available",
+  "reason": null,
+  "as_of": "2026-12-25T19:42:49Z",
+  "generated_at": "2026-12-25T19:42:51.709350Z",
+  "age_seconds": 14,
+  "max_age_seconds": 300,
+  "filings_lookback_days": 7,
+  "cluster_lookback_days": 30,
+  "identity_scope": "issuer_cik",
+  "point_in_time": false
+ },
+ "results": [
+  {
+   "ticker": "TSLA",
+   "sector": "Consumer Cyclical",
+   "market": "us_equity",
+   "stories": 15,
+   "articles": 15,
+   "outlets": 11,
+   "model_stories": 15,
+   "model_outlets": 11,
+   "stories_expected": 2.4,
+   "news_z": 3.144,
+   "anomaly_reason": null,
+   "candidate_news_spike": false,
+   "sent": {
+    "value": -0.03379027713043295,
+    "usable_stories": 14,
+    "coverage": 0.9333333333333333,
+    "reason": null
+   },
+   "sent_delta": -0.04790412482519227,
+   "name": "Tesla, Inc.",
+   "evidence": [
+    {
+     "uid": "tsla0",
+     "title": "Tesla, Inc. sample headline 1",
+     "url": "https://example.com/tsla/0",
+     "source_domain": "example.com",
+     "time_published": "2026-12-24T21:34:34Z"
+    },
+    {
+     "uid": "tsla1",
+     "title": "Tesla, Inc. sample headline 2",
+     "url": "https://example.com/tsla/1",
+     "source_domain": "example.com",
+     "time_published": "2026-12-25T08:00:00Z"
+    },
+    {
+     "uid": "tsla2",
+     "title": "Tesla, Inc. sample headline 3",
+     "url": "https://example.com/tsla/2",
+     "source_domain": "example.com",
+     "time_published": "2026-12-25T04:34:09Z"
+    }
+   ],
+   "event_context": {
+    "ticker": "TSLA",
+    "cik": 1318605,
+    "status": "available",
+    "reason": null,
+    "filings_count": 1,
+    "filings": [
+     {
+      "form": "8-K",
+      "accession_number": "0000000000-26-000001",
+      "filed_at": "2026-12-25T13:05:00Z",
+      "observed_at": "2026-12-25T13:06:00Z",
+      "sec_url": "https://www.sec.gov/",
+      "news_uid": "tsla8k",
+      "news_title": "Tesla files a sample 8-K",
+      "news_published": "2026-12-25T13:05:00Z",
+      "has_article": true,
+      "items": [
+       "8.01"
+      ],
+      "primary_item": "8.01",
+      "event_date": null,
+      "kind": null,
+      "period_label": null
+     }
+    ],
+    "cluster_buys_count": 0,
+    "cluster_buys": []
+   }
+  },
+  {
+   "ticker": "AAPL",
+   "sector": "Technology",
+   "market": "us_equity",
+   "stories": 12,
+   "articles": 12,
+   "outlets": 10,
+   "model_stories": 12,
+   "model_outlets": 10,
+   "stories_expected": 5.828343950378442,
+   "news_z": 2.1201279811354956,
+   "anomaly_reason": null,
+   "candidate_news_spike": false,
+   "sent": {
+    "value": 0.22966750972536967,
+    "usable_stories": 12,
+    "coverage": 1.0,
+    "reason": null
+   },
+   "sent_delta": 0.08965245858667145,
+   "name": "Apple Inc.",
+   "evidence": [
+    {
+     "uid": "aapl0",
+     "title": "Apple Inc. sample headline 1",
+     "url": "https://example.com/aapl/0",
+     "source_domain": "example.com",
+     "time_published": "2026-12-24T21:38:32Z"
+    },
+    {
+     "uid": "aapl1",
+     "title": "Apple Inc. sample headline 2",
+     "url": "https://example.com/aapl/1",
+     "source_domain": "example.com",
+     "time_published": "2026-12-24T22:00:00Z"
+    },
+    {
+     "uid": "aapl2",
+     "title": "Apple Inc. sample headline 3",
+     "url": "https://example.com/aapl/2",
+     "source_domain": "example.com",
+     "time_published": "2026-12-25T10:02:50Z"
+    }
+   ],
+   "event_context": {
+    "ticker": "AAPL",
+    "cik": 320193,
+    "status": "available",
+    "reason": null,
+    "filings_count": 0,
+    "filings": [],
+    "cluster_buys_count": 0,
+    "cluster_buys": []
+   }
+  },
+  {
+   "ticker": "AVGO",
+   "sector": "Technology",
+   "market": "us_equity",
+   "stories": 4,
+   "articles": 5,
+   "outlets": 5,
+   "model_stories": 4,
+   "model_outlets": 5,
+   "stories_expected": 3.8689007011946095,
+   "news_z": 0.0,
+   "anomaly_reason": null,
+   "candidate_news_spike": false,
+   "sent": {
+    "value": 0.3395544771509563,
+    "usable_stories": 4,
+    "coverage": 1.0,
+    "reason": null
+   },
+   "sent_delta": 0.4777644469289544,
+   "name": "Broadcom Inc.",
+   "evidence": [
+    {
+     "uid": "avgo0",
+     "title": "Broadcom Inc. sample headline 1",
+     "url": "https://example.com/avgo/0",
+     "source_domain": "example.com",
+     "time_published": "2026-12-25T08:00:00Z"
+    },
+    {
+     "uid": "avgo1",
+     "title": "Broadcom Inc. sample headline 2",
+     "url": "https://example.com/avgo/1",
+     "source_domain": "example.com",
+     "time_published": "2026-12-25T02:24:08Z"
+    },
+    {
+     "uid": "avgo2",
+     "title": "Broadcom Inc. sample headline 3",
+     "url": "https://example.com/avgo/2",
+     "source_domain": "example.com",
+     "time_published": "2026-12-25T12:25:12Z"
+    }
+   ],
+   "event_context": {
+    "ticker": "AVGO",
+    "cik": 1730168,
+    "status": "available",
+    "reason": null,
+    "filings_count": 0,
+    "filings": [],
+    "cluster_buys_count": 1,
+    "cluster_buys": [
+     {
+      "window_start": "2026-12-18",
+      "window_end": "2026-12-22",
+      "known_at": "2026-12-23T21:10:00Z",
+      "buyers": 3,
+      "officer_director_buyers": 3,
+      "pattern": "open_market",
+      "filings_count": 3,
+      "evidence": [],
+      "evidence_truncated": false
+     }
+    ]
+   }
+  },
+  {
+   "ticker": "COST",
+   "sector": "Consumer Defensive",
+   "market": "us_equity",
+   "stories": 2,
+   "articles": 2,
+   "outlets": 1,
+   "model_stories": 2,
+   "model_outlets": 1,
+   "stories_expected": 1.0216809020930306,
+   "news_z": 0.6062363093672803,
+   "anomaly_reason": null,
+   "candidate_news_spike": false,
+   "sent": {
+    "value": -1.0,
+    "usable_stories": 2,
+    "coverage": 1.0,
+    "reason": null
+   },
+   "sent_delta": -1.6575055582585536,
+   "name": "COSTCO WHOLESALE CORP /NEW",
+   "evidence": [
+    {
+     "uid": "cost0",
+     "title": "COSTCO WHOLESALE CORP /NEW sample headline 1",
+     "url": "https://example.com/cost/0",
+     "source_domain": "example.com",
+     "time_published": "2026-12-25T10:02:50Z"
+    },
+    {
+     "uid": "cost1",
+     "title": "COSTCO WHOLESALE CORP /NEW sample headline 2",
+     "url": "https://example.com/cost/1",
+     "source_domain": "example.com",
+     "time_published": "2026-12-24T20:05:00Z"
+    }
+   ],
+   "event_context": {
+    "ticker": "COST",
+    "cik": 909832,
+    "status": "available",
+    "reason": null,
+    "filings_count": 0,
+    "filings": [],
+    "cluster_buys_count": 0,
+    "cluster_buys": []
+   }
+  },
+  {
+   "ticker": "BTC-USD",
+   "sector": "Cryptocurrency",
+   "market": "crypto",
+   "stories": 36,
+   "articles": 58,
+   "outlets": 26,
+   "model_stories": 36,
+   "model_outlets": 26,
+   "stories_expected": 45.01764784256405,
+   "news_z": 0.0,
+   "anomaly_reason": null,
+   "candidate_news_spike": false,
+   "sent": {
+    "value": 0.22191591227153157,
+    "usable_stories": 36,
+    "coverage": 1.0,
+    "reason": null
+   },
+   "sent_delta": 0.11619971605246678,
+   "name": "Bitcoin",
+   "evidence": [
+    {
+     "uid": "btc-usd0",
+     "title": "Bitcoin sample headline 1",
+     "url": "https://example.com/btc-usd/0",
+     "source_domain": "example.com",
+     "time_published": "2026-12-25T05:25:35Z"
+    },
+    {
+     "uid": "btc-usd1",
+     "title": "Bitcoin sample headline 2",
+     "url": "https://example.com/btc-usd/1",
+     "source_domain": "example.com",
+     "time_published": "2026-12-24T20:20:02Z"
+    },
+    {
+     "uid": "btc-usd2",
+     "title": "Bitcoin sample headline 3",
+     "url": "https://example.com/btc-usd/2",
+     "source_domain": "example.com",
+     "time_published": "2026-12-24T20:50:50Z"
+    }
+   ],
+   "event_context": {
+    "ticker": "BTC-USD",
+    "cik": null,
+    "status": "unsupported",
+    "reason": "non_sec_symbol",
+    "filings_count": null,
+    "filings": [],
+    "cluster_buys_count": null,
+    "cluster_buys": []
+   }
+  },
+  {
+   "ticker": "NVDA",
+   "sector": "Technology",
+   "market": "us_equity",
+   "stories": 25,
+   "articles": 29,
+   "outlets": 18,
+   "model_stories": 24,
+   "model_outlets": 17,
+   "stories_expected": 25.38278780447833,
+   "news_z": 0.0,
+   "anomaly_reason": null,
+   "candidate_news_spike": false,
+   "sent": {
+    "value": -0.726943834083066,
+    "usable_stories": 24,
+    "coverage": 0.96,
+    "reason": null
+   },
+   "sent_delta": -0.22113675547202283,
+   "name": "NVIDIA CORP",
+   "evidence": [
+    {
+     "uid": "nvda0",
+     "title": "NVIDIA CORP sample headline 1",
+     "url": "https://example.com/nvda/0",
+     "source_domain": "example.com",
+     "time_published": "2026-12-25T08:00:00Z"
+    },
+    {
+     "uid": "nvda1",
+     "title": "NVIDIA CORP sample headline 2",
+     "url": "https://example.com/nvda/1",
+     "source_domain": "example.com",
+     "time_published": "2026-12-24T22:55:34Z"
+    },
+    {
+     "uid": "nvda2",
+     "title": "NVIDIA CORP sample headline 3",
+     "url": "https://example.com/nvda/2",
+     "source_domain": "example.com",
+     "time_published": "2026-12-24T22:00:00Z"
+    }
+   ],
+   "event_context": {
+    "ticker": "NVDA",
+    "cik": 1045810,
+    "status": "available",
+    "reason": null,
+    "filings_count": 0,
+    "filings": [],
+    "cluster_buys_count": 0,
+    "cluster_buys": []
+   }
+  },
+  {
+   "ticker": "AMZN",
+   "sector": "Consumer Cyclical",
+   "market": "us_equity",
+   "stories": 1,
+   "articles": 3,
+   "outlets": 3,
+   "model_stories": 1,
+   "model_outlets": 3,
+   "stories_expected": 6.870012833428869,
+   "news_z": 0.0,
+   "anomaly_reason": null,
+   "candidate_news_spike": false,
+   "sent": {
+    "value": null,
+    "usable_stories": 1,
+    "coverage": 1.0,
+    "reason": "too_few_analyzed_stories"
+   },
+   "sent_delta": null,
+   "name": "AMAZON COM INC",
+   "evidence": [
+    {
+     "uid": "amzn0",
+     "title": "AMAZON COM INC sample headline 1",
+     "url": "https://example.com/amzn/0",
+     "source_domain": "example.com",
+     "time_published": "2026-12-25T13:13:00Z"
+    }
+   ],
+   "event_context": {
+    "ticker": "AMZN",
+    "cik": 1018724,
+    "status": "available",
+    "reason": null,
+    "filings_count": 0,
+    "filings": [],
+    "cluster_buys_count": 0,
+    "cluster_buys": []
+   }
+  },
+  {
+   "ticker": "NEWCO",
+   "sector": "Consumer Cyclical",
+   "market": "us_equity",
+   "stories": 1,
+   "articles": 3,
+   "outlets": 3,
+   "model_stories": 1,
+   "model_outlets": 3,
+   "stories_expected": null,
+   "news_z": null,
+   "anomaly_reason": "insufficient_baseline",
+   "candidate_news_spike": false,
+   "sent": {
+    "value": null,
+    "usable_stories": 1,
+    "coverage": 1.0,
+    "reason": "too_few_analyzed_stories"
+   },
+   "sent_delta": null,
+   "name": "Newly Listed Co",
+   "evidence": [
+    {
+     "uid": "amzn0",
+     "title": "AMAZON COM INC sample headline 1",
+     "url": "https://example.com/amzn/0",
+     "source_domain": "example.com",
+     "time_published": "2026-12-25T13:13:00Z"
+    }
+   ],
+   "event_context": {
+    "ticker": "AMZN",
+    "cik": 1018724,
+    "status": "available",
+    "reason": null,
+    "filings_count": 0,
+    "filings": [],
+    "cluster_buys_count": 0,
+    "cluster_buys": []
+   }
+  }
+ ]
+}

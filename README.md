@@ -65,17 +65,41 @@ visible across views. The screenshots use the `dracula` preset.
 | Access | Views |
 | --- | --- |
 | No key needed | [1 Split](#1-split-the-default-view) · [3 Table](#3-table-the-watchlist-full-width) · [4 Chart](#4-chart-candles-averages-volume-rsi) · [7 Summary](#7-summary-the-whole-watchlist-at-once) · [8 Portfolio](#8-portfolio-what-you-hold-and-what-it-did) |
-| Free AlphAI key | [2 News](#2-news-the-story-and-what-it-means) · [5 Insider](#5-insider-what-the-people-inside-the-company-did) · [6 Earnings](#6-earnings-the-filing-read) · [9 Calendar](#9-calendar-reports-and-macro-releases) |
+| Free AlphAI key | [2 News](#2-news-the-story-and-what-it-means) · [5 Insider](#5-insider-what-the-people-inside-the-company-did) · [6 Earnings](#6-earnings-the-filing-read) · [9 Calendar](#9-calendar-reports-and-macro-releases) · [0 Radar](#0-radar-who-is-in-the-news-more-than-usual) |
 
 ### 1 Split: the default view
 
 ![alphai-tui split view: a full-width candlestick chart with moving averages, news marks, the presets and the pre and post market switch in its title, its switches along the bottom and a key to the marks and shades in the corner, the watchlist and the scored news feed side by side underneath](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/split.png)
 
-The chart across the top 70%, the watchlist and the news feed side by
-side in the bottom 30%. One screen that says what you follow, what it is
-doing and what is being said about it; the chart gets the full width, so
-it shows twice the candles a half-width one could. On very small terminals
-the feed steps aside and the watchlist and the chart share the row.
+Two layouts, and `x` or a click on their names switches between them.
+
+**Overview** (the default) puts the whole watchlist first, one line per
+ticker, so what moved and why reads from top to bottom:
+
+- `News/usual` is the count of separate stories over the last 24 hours
+  against what the ticker usually gets: `15 / 8.6`.
+- `Pace` draws how unusual that is. The line changes color once it reaches
+  the fourth cell of six, where the count is well above normal. It measures
+  attention, so it never uses the colors of a price move.
+- `Tone` averages the sentiment of those stories, from -1 to +1.
+- `Lead story` is the best scored one, with its age. An SEC filing (8-K or
+  6-K) of the last day or insiders buying together this week go in front of
+  it, and a report due soon does too.
+
+Your position's profit and a sparkline join in as the terminal gets wider.
+A line above the list sums up the day. Under it are the chart and the news
+of the selected ticker. A short terminal keeps the news and leaves the
+chart to `4`, and a long list on a short terminal takes the whole screen.
+
+The news columns need an AlphAI key and cost one request for the whole
+list. Moving down the list loads a ticker's feed only once the cursor rests
+on it. Without a key the same table shows prices, value and the day's range.
+
+**Chart** is the layout Split had before: the chart across the top 70%, the
+watchlist and the news feed side by side below it. The chart gets the full
+width, so it shows twice the candles a half-width one could. On very small
+terminals the feed steps aside and the watchlist and the chart share the
+row. To start with it, set `split_layout = "chart"` under `[ui]`.
 
 `a` adds a ticker without leaving the app (type the symbol, Enter), `d`
 drops the selected one. Both write that ticker to the config's watchlist
@@ -93,8 +117,8 @@ from the cache); other sources support symbol search. Searching is local,
 does not change the watchlist order and requests no additional data until
 you select a ticker. `Ctrl-U` clears the query; `PgUp`/`PgDn` and
 `Home`/`End` move through a long list.
-In Portfolio, selecting a held ticker focuses its row; an unheld ticker
-opens in Chart.
+In Portfolio and Radar, selecting a ticker that has a row there focuses it;
+any other opens in Chart.
 
 Enter ticker symbols rather than company or index names. Names containing
 spaces are rejected locally, including in command-line arguments and the
@@ -524,6 +548,29 @@ The status line shows coverage and age separately for near and far groups.
 rows while requests run. Failed groups wait for a manual retry; 401, 403 and
 429 pause all corporate groups. A bad group is never split into extra requests.
 The calendar does not fetch each company's full earnings history.
+
+### 0 Radar: who is in the news more than usual
+
+Every ticker with news in the window, the most unusual count first. A
+company that gets two stories a day and has nine today comes above one that
+always gets thirty. The columns are those of the Split overview.
+
+- `f` switches between the whole market and your watchlist, which also
+  names the tickers it found no news for.
+- `t` switches between the last 24 hours and the last 4.
+- `Enter` opens the ticker's news, on your watchlist or not. `a` offers to
+  add it.
+
+The pane underneath says how many stories and outlets there are, how the
+tone compares with the window before, and lists the three best scored
+headlines beside the company's recent 8-K and 6-K filings and any insiders
+who bought together in the last 30 days. A `•` marks tickers you watch.
+
+Radar counts coverage. It says nothing about where a price will go. It
+trails live news by 60 minutes on the free plan, 15 on Basic and not at all
+on Pro, and the frame always shows the time it covers. One request loads
+the market's top 50 or your watchlist, up to 100 tickers of it. On the free
+plan it renews every 30 minutes while you look at it; `r` renews it now.
 
 ### The quote rail, in every view
 
@@ -956,7 +1003,7 @@ defaults. API keys can also come from env vars, which win over the config:
 
 | Key | Where | Action |
 |-----|-------|--------|
-| `Tab` / `1`..`9` | everywhere | switch view |
+| `Tab` / `1`..`9`, `0` | everywhere | switch view |
 | `↑` `↓` / `j` `k` | table, chart, split | select ticker |
 | `a` | everywhere | add a ticker: type the symbol, `Enter` adds it, `Esc` cancels |
 | `/` | everywhere | find a watchlist ticker by symbol or loaded company name; `↑`/`↓` choose, `Enter` selects, `Esc` cancels |
@@ -966,23 +1013,27 @@ defaults. API keys can also come from env vars, which win over the config:
 | `↑` `↓` / `j` `k` | news, insider | scroll articles |
 | `↑` `↓` / `j` `k` | earnings | scroll the read |
 | `↑` `↓` / `j` `k` | calendar | select event |
+| `↑` `↓` / `j` `k` | radar | select ticker |
 | `←` `→` / `h` `l` | news, insider, earnings | switch ticker |
-| `Enter` / `o` | split, news, insider, earnings, calendar without an AlphAI key | connect AlphAI |
+| `Enter` / `o` | split, news, insider, earnings, calendar, radar without an AlphAI key | connect AlphAI |
 | `Enter` / `o` | news, insider | open article in browser |
 | `Enter` / `o` | earnings | open the read on alphai.io |
 | `Enter` / `o` | calendar | open macro source or the exact linked earnings read |
+| `Enter` / `o` | radar | open the ticker's news |
 | `v` | calendar | full event details; `Esc` / `v` closes |
 | `f` | calendar | filter All / Reports / Macro |
 | `f` | insider | filter the sales: all, discretionary, routine |
 | `f` | summary | order the tickers: as listed, or by the day's move |
+| `f` | radar | switch between the whole market and the watchlist |
 | `v` | news, insider | fullscreen article card; scroll with `↑` `↓`, `Esc` closes |
 | `E` | everywhere | draw pre and post market candles too (Yahoo, Alpaca and Tiingo); says why when there are none |
+| `x` | split | switch between the overview and the big chart |
 | `x` | news | cycle the layout: chart over the list, stacked, or side-by-side |
 | `x` | insider | switch between the filings and the people |
 | `x` | summary | cycle the layout: cards, heatmap, compare |
 | `PgUp` `PgDn` | news | scroll the article card pane |
 | `PgUp` `PgDn` | earnings | page through the read |
-| `PgUp` `PgDn` | calendar | move ten events |
+| `PgUp` `PgDn` | calendar, radar | move ten rows |
 | `↓` / `j` on the last row | news, insider | load the next page of the feed |
 | `f` | news, split | cycle news scope: selected ticker, its events, whole market, trending |
 | `+` / `-` | news, insider, split | raise / lower the visible feed's score filter, with or without shift (`=` and `_` work too); news: relevance, starts at 5; insider: trade size, starts at 1, every filing |
@@ -994,7 +1045,8 @@ defaults. API keys can also come from env vars, which win over the config:
 | `i` | chart, split | toggle the RSI(14) panel |
 | `b` | chart, split | toggle the volume panel |
 | `n` | chart, split | mark the ticker's cached news on the candles |
-| `t` / `T` | everywhere | cycle candle interval presets forward / back (each interval with a matching history window; the list is configurable as `[chart] presets`) |
+| `t` / `T` | radar | switch between the last 24 and 4 hours |
+| `t` / `T` | everywhere else | cycle candle interval presets forward / back (each interval with a matching history window; the list is configurable as `[chart] presets`) |
 | `r` | everywhere | refresh prices and visible data; Calendar refreshes macro and both corporate windows |
 | `z` | everywhere | bare mode: hide the header and footer, giving both rows to the view |
 | `M` | everywhere | mouse on or off: off hands the mouse back to the terminal, which then selects text as usual |
@@ -1338,7 +1390,7 @@ alpaca_secret = ""
 tiingo = ""
 
 [ui]
-default_view = "split"    # split | news | table | chart | insider | earnings | summary | portfolio | calendar
+default_view = "split"    # split | news | table | chart | insider | earnings | summary | portfolio | calendar | radar
 quote_rail = true         # the price line under the tabs
 bare = false              # start with no header and no footer (--bare, z)
 animations = true         # price color fades and refresh spinner; also in settings
@@ -1354,6 +1406,7 @@ news_exclude_categories = []  # or all but these, e.g. ["crypto", "other"]
 insider_min_score = 1     # insider feed filter, 1 shows every filing; the score tracks trade size
 insider_chart = "3m"      # insider trades chart window at start: 3m | 12m | off
 insider_decision = "all"  # insider sales at start: all | discretionary | routine (f cycles)
+split_layout = "overview" # split view at start: overview | chart (x switches)
 summary_layout = "cards"  # summary view at start: cards | heatmap | compare (x cycles)
 alphai_ttl_secs = 300     # news/sentiment/insider cache lifetime, 30 to 86400
 
@@ -1578,6 +1631,7 @@ Reserved and never remappable: `ctrl-c` (force quit), `esc`, the digits
 `1` to `9` (view hotkeys), the keys inside the settings form, and `space`,
 `o`, `a` and `enter` inside the category picker. The ticker search uses fixed
 arrow, paging and text-editing keys while open; letters always type the query.
+`0` opens Radar unless you bind it to something else.
 A bad or reserved key, an unknown action, or a key claimed by two actions prints a
 warning on startup and falls back safely; the footer always shows the keys
 that are actually bound.
@@ -1617,7 +1671,9 @@ src/
   ui/            View trait + implementations
     table.rs     watchlist table
     chart.rs     candlestick + line chart, SMA overlays, volume and RSI panels
-    split.rs     table + chart
+    split.rs     table + chart, the chart layout of Split
+    overview.rs  the whole watchlist with news, the default layout of Split
+    radar.rs     tickers by how unusual their news count is
     news.rs      article list + sentiment rollup + detail pane
     insider.rs   Form 4 rollup + filing list
     insider_chart.rs  log-scale trades scatter + weekly dollar bars
@@ -1656,7 +1712,7 @@ request-budget guard lives in one file (`app/feeds.rs`).
    `has_chart_panel`, `shows_earnings`, `shows_calendar`) that opt into shared
    key handling and demand-driven AlphAI fetching. Views never fetch anything themselves.
 2. Add it to `ui::VIEWS`. Order in that array defines the tab cycle and the
-   `1`..`9` hotkeys; the header pills and the footer hints derive from it.
+   `1`..`9` and `0` hotkeys; the header pills and the footer hints derive from it.
 
 ## Development
 

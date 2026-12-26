@@ -60,7 +60,7 @@ const CARD_MARKS: usize = 6;
 
 static HINTS: &[Hint] = &[
     Hint::act(&[Action::Quit], "quit"),
-    Hint::fixed("tab/1-9", "view"),
+    Hint::fixed("tab/0-9", "view"),
     Hint::act(&[Action::Up, Action::Down], "select"),
     Hint::act(&[Action::PriceAlert], "alert"),
     Hint::act(&[Action::CycleLayout], "layout"),
@@ -79,6 +79,10 @@ impl View for SummaryView {
 
     fn title(&self) -> &'static str {
         "Summary"
+    }
+
+    fn short_title(&self) -> &'static str {
+        "Sum"
     }
 
     fn hints(&self) -> &'static [Hint] {
@@ -148,8 +152,7 @@ pub(crate) fn render_summary(f: &mut Frame, area: Rect, app: &mut App, now: Date
 /// the facts drop from the end, least needed first.
 fn render_strip(f: &mut Frame, area: Rect, app: &App, now: DateTime<Utc>) -> Vec<(Rect, Button)> {
     let theme = &app.theme;
-    let width = usize::from(area.width);
-    let switch = |all: bool| {
+    render_day_line(f, area, app, now, &|all: bool| {
         let mut spans = Vec::new();
         let mut pills = Pills::new();
         for (action, key) in [
@@ -195,7 +198,20 @@ fn render_strip(f: &mut Frame, area: Rect, app: &App, now: DateTime<Utc>) -> Vec
         }
         spans.push(Span::raw(" "));
         (spans, pills)
-    };
+    })
+}
+
+/// The day's facts on the left and a view's own switches on the right,
+/// shared with the Split overview. `switch` draws them with every choice
+/// (true) or the current ones alone.
+pub(crate) fn render_day_line(
+    f: &mut Frame,
+    area: Rect,
+    app: &App,
+    now: DateTime<Utc>,
+    switch: &dyn Fn(bool) -> (Vec<Span<'static>>, Pills),
+) -> Vec<(Rect, Button)> {
+    let width = usize::from(area.width);
     let zones = day_zones(app, now);
     let width_of = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
     // The full set of pills only where the session and the day's breadth
