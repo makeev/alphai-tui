@@ -36,12 +36,11 @@ brew install makeev/tap/alphai-tui
 **Run without an API key**
 
 ```sh
-alphai-tui --theme dracula NVDA AAPL MSFT
+alphai-tui --theme dracula TSLA AAPL MSFT AVGO
 ```
 
-Split opens with your watchlist and a chart of the first ticker.
-
-![First launch with no API key. Split shows the NVDA chart on the left, a Connect AlphAI button in the News column, and an NVDA, AAPL and MSFT watchlist on the right.](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/first.png)
+Split opens with a chart of the first ticker and your watchlist. Prices and
+charts work right away. The News column waits for a key.
 
 Use `↑` and `↓` to switch tickers, `a` to add one and `q` to quit.
 To keep this watchlist and theme, press `s` and choose **Save and close**.
@@ -53,6 +52,10 @@ key under **Account → API keys**.
   into the masked field and press `Enter` to save just the key.
 - **From the shell**, set `ALPHAI_API_KEY` before launch to load news
   without storing the key in the config file.
+
+The same screen with a key:
+
+![Split with an AlphAI key. The TSLA chart with news marks is on the left, scored Tesla headlines in the middle, and a TSLA, AAPL, MSFT and AVGO watchlist on the right with the news count, the tone and the lead story under each ticker.](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/quickstart.png)
 
 Press `2` for News. Use a terminal at least 120 columns wide to see the
 chart above the headlines as in the clip.
