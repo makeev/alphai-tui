@@ -21,8 +21,9 @@ use crate::config::ChartTimezone;
 use crate::keymap::Action;
 use crate::market;
 use crate::theme::Theme;
-use crate::ui::hits::{Button, Hits, ListKind};
+use crate::ui::hits::{Button, Hits, ListKind, Press};
 use crate::ui::keycap;
+use crate::ui::marked::{self, Marked};
 use crate::ui::{Hint, View, ViewId, time_axis};
 
 static HINTS: &[Hint] = &[
@@ -403,10 +404,12 @@ pub(crate) fn render_overlay(f: &mut Frame, app: &mut App) {
         100.min(f.area().width.saturating_sub(2)),
         28.min(f.area().height.saturating_sub(2)),
     );
+    let out = marked::reading_keys(&app.theme);
     let block = app
         .theme
         .modal()
-        .title(app.theme.heading(" Calendar event "));
+        .title(app.theme.heading(" Calendar event "))
+        .title_top(out.line.clone().right_aligned());
     let inner = block.inner(area);
     let lines = context::full_details(&card.row, app, inner.width);
     let scroll = card
@@ -414,9 +417,12 @@ pub(crate) fn render_overlay(f: &mut Frame, app: &mut App) {
         .min(lines.len().saturating_sub(inner.height as usize) as u16);
     f.render_widget(ratatui::widgets::Clear, area);
     f.render_widget(block, area);
-    f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), inner);
+    let text: Vec<Line> = lines.iter().map(|l| l.line.clone()).collect();
+    f.render_widget(Paragraph::new(text).scroll((scroll, 0)), inner);
     app.calendar_overlay.as_mut().unwrap().scroll = scroll;
-    app.hits.modal = Some((area, super::hits::Modal::Calendar));
+    app.hits.overlay(area, super::hits::Modal::Calendar);
+    out.record_right(&mut app.hits, area, area.y);
+    marked::record_lines(&mut app.hits, &lines, inner, scroll);
 }
 
 pub(crate) fn agenda(app: &App, now: DateTime<Utc>) -> Vec<AgendaRow> {
@@ -825,13 +831,15 @@ fn age(at: Instant) -> String {
     }
 }
 
+fn retry(app: &App) -> String {
+    match app.keymap.action_labels(Action::Refresh) {
+        keys if keys.is_empty() => "refresh".into(),
+        keys => format!("{keys} to retry"),
+    }
+}
+
 fn statuses(app: &App, rows: &[AgendaRow], now: DateTime<Utc>) -> [String; 2] {
-    let retry = app.keymap.action_labels(Action::Refresh);
-    let retry = if retry.is_empty() {
-        "refresh".into()
-    } else {
-        format!("{retry} to retry")
-    };
+    let retry = retry(app);
     let macro_line = if let Some(error) = app.alphai_errors.get(alphai::CALENDAR_KEY) {
         let cached = app
             .calendar
@@ -959,10 +967,13 @@ pub(crate) fn render_calendar_at(f: &mut Frame, area: Rect, app: &mut App, now: 
         } else {
             app.theme.subtle()
         };
-        f.render_widget(
-            Paragraph::new(fit(&status, inner.width)).style(style),
-            status_area,
-        );
+        let text = fit(&status, inner.width);
+        let mut line = Marked::from(Line::from(text).style(style));
+        for name in [&retry(app), "r to retry", "refresh for full range"] {
+            line.mark_name(name, Press::Action(Action::Refresh));
+        }
+        f.render_widget(&line.line, status_area);
+        line.record(&mut app.hits, status_area.x, status_area.y, status_area);
     }
     let table_area = context::render(f, content_area, app, &rows, selected, now);
     if rows.is_empty() {

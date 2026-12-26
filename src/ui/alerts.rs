@@ -7,8 +7,9 @@ use ratatui::widgets::{Clear, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::hits::Modal;
-use super::{centered, ellipsize, time_axis};
+use super::hits::{Modal, Press};
+use super::marked::hint_line;
+use super::{centered, ellipsize, keycap, time_axis};
 use crate::alerts::{Level, Rule, Sample};
 use crate::app::App;
 use crate::market;
@@ -167,13 +168,17 @@ pub fn render_prompt(f: &mut Frame, app: &mut App) {
         Span::styled(input.to_string(), Style::new().bold()),
         Span::styled("▏", Style::new().fg(app.theme.accent)),
     ]);
-    let hint = if width >= 72 {
-        " >= 150 / <= 140 · enter arm · ctrl-u, enter clear · esc cancel"
+    let enter = ("enter", "arm", Some(Press::ENTER));
+    let esc = ("esc", "cancel", Some(Press::ESC));
+    let hints = if width >= 72 {
+        let clear = ("ctrl-u,", "enter clear", Some(Press::CLEAR));
+        vec![("", ">= 150 / <= 140", None), enter, clear, esc]
     } else if width >= 47 {
-        " enter arm · empty clears · esc cancel"
+        vec![enter, ("", "empty clears", None), esc]
     } else {
-        " enter arm · esc cancel"
+        vec![enter, esc]
     };
+    let hint = hint_line(&hints, keycap::key_style(&app.theme), &app.theme);
     let mut detail = Vec::new();
     if let Some(error) = &prompt.error {
         detail.push(Line::styled(
@@ -233,8 +238,9 @@ pub fn render_prompt(f: &mut Frame, app: &mut App) {
             app.theme.subtle(),
         ));
     }
-    if budget >= 2 {
-        lines.push(Line::styled(hint, app.theme.subtle()));
+    let hint_row = (budget >= 2).then(|| inner.y + lines.len() as u16);
+    if hint_row.is_some() {
+        lines.push(hint.line.clone());
     }
     f.render_widget(Clear, area);
     let paragraph = Paragraph::new(lines).style(app.theme.fill());
@@ -243,5 +249,8 @@ pub fn render_prompt(f: &mut Frame, app: &mut App) {
     } else {
         f.render_widget(paragraph.block(block), area);
     }
-    app.hits.modal = Some((area, Modal::Prompt));
+    app.hits.overlay(area, Modal::Prompt);
+    if let Some(y) = hint_row {
+        hint.record(&mut app.hits, inner.x, y, inner);
+    }
 }

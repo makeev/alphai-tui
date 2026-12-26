@@ -7,18 +7,32 @@ apt repository joined later, and carry every version since.
 
 ## Unreleased
 
-- Split now opens on an overview of the whole watchlist. Every ticker gets
-  a line with its price, how much news it has against the usual amount, the
-  tone of that news and the lead headline. The chart and the news of the
-  selected ticker sit underneath. The big chart is one key away: press `x`,
-  or set `split_layout = "chart"` under `[ui]` to start with it.
+- Split now opens on a desk: the chart on the left, the selected ticker's
+  news in its own column, and your watchlist on the right. Under each ticker
+  is how much news it has against the usual amount, the tone of that news
+  and the lead story. With a short list, the selected ticker's top story
+  opens below it with the AI analysis.
+- `x` in Split cycles two more layouts. The overview is a table with a line
+  per ticker, and the chart layout is the one Split had before. Set
+  `split_layout` under `[ui]` to `"overview"` or `"chart"` to start there.
 - New view: `0` opens Radar, the tickers with more news than they usually
   get, across the market or on your watchlist, over the last 24 or 4 hours.
   `Enter` opens a ticker's news even if you do not follow it. Radar needs
   an AlphAI key and trails live news by 60 minutes on the free plan.
-- Moving through the Split overview loads a feed only once the cursor rests
+- The `default` theme now reads well on a light terminal. It asks the
+  terminal for its background color and picks darker greens, reds and ambers
+  and softer tints when it is light. The darker colors need a terminal with
+  24-bit color. Dark terminals look the same as before.
+- Settings start with the AlphAI key. The keys of other price sources are
+  marked optional, each with what its source would give you.
+- Moving through the Split watchlist loads a feed only once the cursor rests
   on a ticker, so a trip down the list no longer spends a request per row.
 - Tab names shorten before they turn into bare digits on mid-size terminals.
+- The mouse does much more now. Card titles, sources, filings and
+  `alphai.io` are links that open in your browser. Settings rows, the hints
+  inside prompts, pickers and help, and `load older articles` respond to a
+  click. A second click on a selected row does what `Enter` or `v` does
+  there, in every list.
 
 ## 0.47.0 - 2026-12-21
 

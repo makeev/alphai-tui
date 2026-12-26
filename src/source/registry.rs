@@ -26,6 +26,9 @@ pub struct SourceInfo {
     /// What the settings screen says under its rows while the source is
     /// picked: what it covers, how fresh, what it costs.
     pub about: &'static str,
+    /// What its key buys over the keyless default, beside the empty key
+    /// row; empty when keyless.
+    pub gives: &'static str,
     /// Where its keys come from, as a sentence; empty when keyless.
     pub signup: &'static str,
     /// Credentials in the order `make` receives them; empty = keyless.
@@ -55,6 +58,7 @@ pub static SOURCES: &[SourceInfo] = &[
         aliases: &["yf", "yfinance"],
         hint: "no key needed, ~15 min delayed",
         about: "Keyless and about 15 minutes behind, pre and after hours included. Yahoo blocks an IP that asks too often for tens of minutes, so keep the interval long.",
+        gives: "",
         signup: "",
         key_fields: &[],
         make: |_| Ok(Arc::new(yahoo::Yahoo::new()?)),
@@ -65,8 +69,9 @@ pub static SOURCES: &[SourceInfo] = &[
     SourceInfo {
         id: "finnhub",
         aliases: &["fh"],
-        hint: "real-time quotes, needs a key (free at finnhub.io)",
+        hint: "real-time quotes, free key at finnhub.io",
         about: "Real-time quotes, 60 requests a minute on the free plan. No candle history and no pre or after hours of its own: the chart fills in as the session runs.",
+        gives: "real-time quotes, no history",
         signup: "Get one free at finnhub.io.",
         key_fields: &[KeyField {
             config_name: "finnhub",
@@ -81,8 +86,9 @@ pub static SOURCES: &[SourceInfo] = &[
     SourceInfo {
         id: "alpaca",
         aliases: &["alpc"],
-        hint: "realtime IEX quotes and real candle history, free keys at alpaca.markets",
+        hint: "real-time IEX, free keys at alpaca.markets",
         about: "Real-time IEX prices and full candle history, 200 requests a minute. IEX is one exchange with a few percent of the volume; the whole market comes 15 minutes late.",
+        gives: "real-time IEX prices, history",
         signup: "Get them free at alpaca.markets, paper keys work.",
         key_fields: &[
             KeyField {
@@ -116,8 +122,9 @@ pub static SOURCES: &[SourceInfo] = &[
     SourceInfo {
         id: "tiingo",
         aliases: &["tngo"],
-        hint: "real-time IEX prices, keys at tiingo.com",
+        hint: "real-time IEX prices, key at tiingo.com",
         about: "Real-time IEX prices and bars, consolidated daily history, one request a poll for the whole watchlist. IEX barely trades before the open or after the close.",
+        gives: "real-time IEX prices, history",
         signup: "Get one at tiingo.com; the free plan allows 50 requests an hour.",
         key_fields: &[KeyField {
             config_name: "tiingo",

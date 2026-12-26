@@ -7,6 +7,7 @@
 //! step through one refetch at a time. The picker edits a draft, and the
 //! one request the change costs goes out when Enter applies it.
 
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::Style;
@@ -15,8 +16,9 @@ use ratatui::widgets::{Clear, Paragraph};
 
 use crate::app::{App, NewsScope};
 use crate::category;
-use crate::ui::hits::{ListKind, Modal};
-use crate::ui::{centered, pad_right};
+use crate::ui::hits::{ListKind, Modal, Press};
+use crate::ui::marked::hint_line;
+use crate::ui::{centered, keycap, pad_right};
 
 /// Room for the longest row: marker, box, full name, gap, column label.
 const WIDTH: u16 = 48;
@@ -28,7 +30,15 @@ pub fn render(f: &mut Frame, app: &mut App) {
     // Every row, the summary and the key line, plus the frame.
     let area = centered(f.area(), WIDTH, category::ALL.len() as u16 + 4);
     f.render_widget(Clear, area);
-    let block = theme.modal().title(theme.heading(" News categories "));
+    let plate = keycap::key_style(theme);
+    let key = |c| Some(Press::key(KeyCode::Char(c)));
+    // On the frame: the key line has no room left for the way out.
+    let mut out = hint_line(&[("esc", "cancel", Some(Press::ESC))], plate, theme);
+    out.push(" ", theme.subtle());
+    let block = theme
+        .modal()
+        .title(theme.heading(" News categories "))
+        .title_top(out.line.clone().right_aligned());
     let inner = block.inner(area);
     f.render_widget(block, area);
     let [list, summary, keys] = Layout::vertical([
@@ -93,12 +103,19 @@ pub fn render(f: &mut Frame, app: &mut App) {
         Paragraph::new(Line::from(format!(" {shown}{note}")).style(theme.subtle())),
         summary,
     );
-    f.render_widget(
-        Paragraph::new(
-            Line::from(" space toggle · o only · a all · enter apply").style(theme.subtle()),
-        ),
-        keys,
+    let hints = hint_line(
+        &[
+            ("space", "toggle", key(' ')),
+            ("o", "only", key('o')),
+            ("a", "all", key('a')),
+            ("enter", "apply", Some(Press::ENTER)),
+        ],
+        plate,
+        theme,
     );
-    app.hits.modal = Some((area, Modal::Categories));
+    f.render_widget(&hints.line, keys);
+    app.hits.overlay(area, Modal::Categories);
+    out.record_right(&mut app.hits, area, area.y);
+    hints.record(&mut app.hits, keys.x, keys.y, keys);
     app.hits.list(list, skip, ListKind::Categories);
 }

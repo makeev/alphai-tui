@@ -71,10 +71,21 @@ visible across views. The screenshots use the `dracula` preset.
 
 ![alphai-tui split view: a full-width candlestick chart with moving averages, news marks, the presets and the pre and post market switch in its title, its switches along the bottom and a key to the marks and shades in the corner, the watchlist and the scored news feed side by side underneath](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/split.png)
 
-Two layouts, and `x` or a click on their names switches between them.
+Three layouts, and `x` or a click on their names switches between them.
 
-**Overview** (the default) puts the whole watchlist first, one line per
-ticker, so what moved and why reads from top to bottom:
+**Desk** (the default) has the chart on the left, the news of the selected
+ticker in a column of its own and the watchlist down the right side. Under
+each ticker's price is what is behind it: its news count against the usual
+one, the tone, and the lead story. Headlines wrap, so you read them whole.
+
+A card says as much as the height allows. A few tickers also get their name
+and two more headlines each, and the room left under a short list opens the
+selected ticker's top story with the AI analysis. A long list drops to two
+lines a ticker and scrolls. A terminal under 120 columns or 23 rows gets
+the overview instead.
+
+**Overview** is a table of the whole watchlist, one line per ticker, so
+what moved and why reads from top to bottom:
 
 - `News/usual` is the count of separate stories over the last 24 hours
   against what the ticker usually gets: `15 / 8.6`.
@@ -91,15 +102,21 @@ A line above the list sums up the day. Under it are the chart and the news
 of the selected ticker. A short terminal keeps the news and leaves the
 chart to `4`, and a long list on a short terminal takes the whole screen.
 
-The news columns need an AlphAI key and cost one request for the whole
-list. Moving down the list loads a ticker's feed only once the cursor rests
-on it. Without a key the same table shows prices, value and the day's range.
+The news in both layouts needs an AlphAI key. One request covers the whole
+list, and the feed of the selected ticker is another, sent only once the
+cursor rests on it. A long list on a short terminal leaves the overview no
+room for that feed, so moving down it loads nothing; the desk always shows
+one. Without a key the table shows prices, value and the day's range, and
+the desk shows prices beside the chart.
 
-**Chart** is the layout Split had before: the chart across the top 70%, the
+**Chart** is the layout Split had up to 0.47: the chart across the top 70%, the
 watchlist and the news feed side by side below it. The chart gets the full
 width, so it shows twice the candles a half-width one could. On very small
 terminals the feed steps aside and the watchlist and the chart share the
-row. To start with it, set `split_layout = "chart"` under `[ui]`.
+row.
+
+`split_layout = "overview"` or `"chart"` under `[ui]` starts Split with
+that layout.
 
 `a` adds a ticker without leaving the app (type the symbol, Enter), `d`
 drops the selected one. Both write that ticker to the config's watchlist
@@ -660,30 +677,51 @@ the mouse wheel to scroll.
 In the **Connect AlphAI** prompt, `Ctrl-U` clears the masked field.
 Press `Esc` to cancel without saving.
 
-`s` opens the settings, grouped into
-prices (the source, where pre and after hours come from, the poll
-interval), API keys, news and look. Each key row says what the current
-choices use it for, and the bottom of the box explains the row under the
-cursor: what it covers, what each choice means and what it costs. Save
+`s` opens the settings. The AlphAI key comes first: it is the one that
+adds news, filings and earnings. Prices are next (the source, where pre and
+after hours come from, the poll interval), then the keys of the other price
+sources. Those are optional: the default source needs none, and each row
+says what its source would give you instead. News and look close the list.
+The bottom of the box explains the row under the cursor: what it covers,
+what each choice means and what it costs. Save
 writes all of it, plus the watchlist on screen, to the config file. `}` and `{` walk the color presets live, `z` hides the header
 and the footer for a tmux pane that carries its own status bar, and `r`
 refreshes prices and the visible data.
 
 The mouse works in every view. A click on a header pill switches the
-view; a click on a ticker in the rail, in the watchlist, on a Summary card
-or on a Portfolio row selects it; a click on a feed row selects the
-article, and a second click on the same row opens its card; a click on a
-row of the Split news strip opens the News view on that article. Keys
-are drawn on plates, in the footer and in the panel titles beside the
+view, and a click on a ticker in the rail, in the watchlist or on a Summary
+card selects it. Lists share one rule: the first click selects a row, and a
+second click on it does what the keys do there. In News, Insider and
+Calendar that is `v`, the card (in a wide Insider view, which has a column
+for it, `v` folds the column away and back). In Radar it opens the ticker's
+news and in People the person's latest filing. A Portfolio row is only
+selected. A click on a story in Split opens the News view on that article.
+
+Underlined text is a link. A card's title opens the same page as `Enter`,
+and the line under it names both pages, `alphai.io` and the publisher's
+site, so either is one click away whatever `news_open` says. The earnings
+read, the calendar's sources and the stories and filings in Radar are
+links too, and `alphai.io` in the Connect AlphAI prompt opens the site
+that gives out keys.
+
+Keys are drawn on plates, in the footer and in the panel titles beside the
 choices they cycle, and a click on a plate or on a choice works like the
 key: a preset, the news scope or layout, the Insider filter, mode and
-chart window, the Calendar filter, a score's `-` and `+`. Two keys are
-never a click: quit, and `d`, which drops a saved ticker. The header's
-right end carries `s settings` and `? help` the same way. A key a title
-already shows is left out of the footer. The wheel
-moves the cursor in lists and scrolls the article card, the earnings read,
-the help and the settings. It never loads another page of a feed and
-never changes the chart preset, so a trackpad flick costs no requests.
+chart window, the Calendar filter, a score's `-` and `+`. The header's right
+end carries `s settings` and `? help` the same way. A key a title already
+shows is left out of the footer. The hints inside prompts, pickers, cards
+and help are clickable too, so `enter save` and `esc cancel` need no
+keyboard. In settings a click on a row moves the cursor to it, `‹` and `›`
+step a choice, a click on a key or on the poll interval starts typing, and
+the button saves. A click outside a prompt or settings never closes it or
+loses what you typed.
+
+A click never quits, never drops a saved ticker (`d`) and never clears a
+holding. The wheel moves the cursor in lists and scrolls the Split news, the
+article card, the earnings read, the help and the settings. It never loads
+another page of a feed and never changes the chart preset, so a trackpad
+flick costs no requests; a click on `load older articles` under a feed asks
+for one page.
 While the app has the mouse the terminal cannot select text with it: `M`
 hands the mouse back and takes it again (most terminals also select with
 Shift held), the Mouse row in settings does the same and Save remembers
@@ -1027,7 +1065,7 @@ defaults. API keys can also come from env vars, which win over the config:
 | `f` | radar | switch between the whole market and the watchlist |
 | `v` | news, insider | fullscreen article card; scroll with `↑` `↓`, `Esc` closes |
 | `E` | everywhere | draw pre and post market candles too (Yahoo, Alpaca and Tiingo); says why when there are none |
-| `x` | split | switch between the overview and the big chart |
+| `x` | split | cycle the layout: desk, overview, big chart |
 | `x` | news | cycle the layout: chart over the list, stacked, or side-by-side |
 | `x` | insider | switch between the filings and the people |
 | `x` | summary | cycle the layout: cards, heatmap, compare |
@@ -1406,7 +1444,7 @@ news_exclude_categories = []  # or all but these, e.g. ["crypto", "other"]
 insider_min_score = 1     # insider feed filter, 1 shows every filing; the score tracks trade size
 insider_chart = "3m"      # insider trades chart window at start: 3m | 12m | off
 insider_decision = "all"  # insider sales at start: all | discretionary | routine (f cycles)
-split_layout = "overview" # split view at start: overview | chart (x switches)
+split_layout = "desk"     # split view at start: desk | overview | chart (x cycles)
 summary_layout = "cards"  # summary view at start: cards | heatmap | compare (x cycles)
 alphai_ttl_secs = 300     # news/sentiment/insider cache lifetime, 30 to 86400
 
@@ -1532,11 +1570,22 @@ app, including menus and empty space, independently of the terminal theme.
 For a light app, choose `catppuccin-latte` or `gruvbox-light`; changing only
 the terminal background does not switch the app's preset.
 
+`default` keeps your terminal's own background and text. It asks the
+terminal for those two colors at startup, and on a light background it uses
+darker greens, reds and ambers that stay readable there, with soft tints
+for the pre and post sessions, the selected row and the key plates. That
+takes a terminal with 24-bit color (`COLORTERM=truecolor`); without it only
+the session tints and the gray of an unchanged price are made for a light
+background. A dark terminal, or one that does not answer, gets the look it
+always had. Restart the app after switching the terminal between light and
+dark.
+
 With `borders = "none"` they tint the panels one step off the palette's
 background, the regular session sits on that tint, and the pre-market
 and after-hours bands are drawn from it, so the
-three stay apart. `default` uses ANSI foregrounds, no panel tint and
-subtle RGB session backgrounds;
+three stay apart. On a dark terminal `default` uses ANSI foregrounds, no
+panel tint and subtle RGB session backgrounds, and on a light one with
+24-bit color it tints the panels too;
 `session_shading = false` preserves a fully transparent chart background
 with `default`.
 
@@ -1663,6 +1712,8 @@ src/
   alphai.rs      AlphAI API client + demand-driven fetch task (TTL cache)
   keymap.rs      semantic actions + the key table (footer hints derive from it)
   theme.rs       semantic color palette ([theme] overrides)
+    theme/light.rs   the default preset on a light terminal
+  terminal.rs    synchronized frames, the bell, the terminal's own colors
   indicators.rs  SMA, EMA and RSI (Wilder smoothing)
   poller.rs      fetches all symbols concurrently on a timer -> mpsc channel
   app.rs         App state, event loop, key handling
@@ -1672,7 +1723,8 @@ src/
     table.rs     watchlist table
     chart.rs     candlestick + line chart, SMA overlays, volume and RSI panels
     split.rs     table + chart, the chart layout of Split
-    overview.rs  the whole watchlist with news, the default layout of Split
+    desk.rs      chart, news column and ticker cards, the default layout of Split
+    overview.rs  the whole watchlist with news, a line per ticker
     radar.rs     tickers by how unusual their news count is
     news.rs      article list + sentiment rollup + detail pane
     insider.rs   Form 4 rollup + filing list
@@ -1680,6 +1732,8 @@ src/
     earnings.rs  structured earnings read + the schedule line
     calendar.rs  watchlist/portfolio agenda, report states, details and flags
     article.rs   modal full-article card (AI analysis, context)
+    marked.rs    text with words in it that take a click
+    hits.rs      what is under the mouse, written down while drawing
     settings.rs  modal settings overlay
 ```
 

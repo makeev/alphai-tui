@@ -4,12 +4,14 @@ pub mod bigtext;
 pub mod calendar;
 pub mod categories;
 pub mod chart;
+pub mod desk;
 pub mod earnings;
 pub mod help;
 pub mod hits;
 pub mod insider;
 pub mod insider_chart;
 pub mod keycap;
+pub mod marked;
 pub mod news;
 pub mod news_marks;
 pub mod overview;
@@ -24,6 +26,7 @@ pub mod table;
 pub mod ticker_search;
 mod time_axis;
 
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -241,9 +244,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         view.render(f, body, app);
     }
     if chrome_h > 0 {
-        let (line, buttons) = footer_line(app, footer);
-        f.render_widget(line, footer);
-        app.hits.buttons.extend(buttons);
+        render_footer(f, footer, app);
     }
     if app.article_overlay.open && !app.article_overlay.inline {
         article::render(f, app);
@@ -525,7 +526,7 @@ fn hint_spans(app: &App) -> (Vec<Span<'static>>, keycap::Pills) {
 }
 
 /// The current view's hints with their live keys, as plain text. Split
-/// out of `footer_line` so a test can measure it: the whole line has to
+/// out of `render_footer` so a test can measure it: the whole line has to
 /// fit the 110-column terminal the README promises.
 #[cfg(test)]
 fn hints_text(app: &App) -> String {
@@ -536,43 +537,89 @@ fn hints_text(app: &App) -> String {
         .collect()
 }
 
-/// The footer and the hints on it a click presses.
-fn footer_line(app: &App, area: Rect) -> (Paragraph<'static>, Vec<(Rect, hits::Button)>) {
-    let mut pills = keycap::Pills::new();
-    let hints = if app.prompt.open {
-        match app.prompt.kind {
-            PromptKind::AlphaiKey => " enter save key · ctrl-u clear · esc cancel".to_string(),
-            PromptKind::Ticker => " type a ticker · enter add · esc cancel".to_string(),
-            PromptKind::Alert => {
-                " >= 150 / <= 140 · enter arm · empty clears · esc cancel".to_string()
-            }
-            PromptKind::Position => {
-                " qty and average price · enter save · empty clears · esc cancel".to_string()
-            }
-        }
+/// The keys of the overlay on top, while one is open. Help fits its own
+/// controls to its box, including in bare mode.
+fn overlay_hints(app: &App) -> Option<(hits::Modal, Vec<marked::Hint<'static>>)> {
+    use hits::{Modal, Press};
+    let text = |words| ("", words, None);
+    let plain = |key, word| (key, word, None);
+    let enter = |word| ("enter", word, Some(Press::ENTER));
+    let key = |key, word, c| (key, word, Some(Press::key(KeyCode::Char(c))));
+    let open = |word| ("⏎", word, Some(Press::Action(Action::Open)));
+    let clear = ("ctrl-u", "clear", Some(Press::CLEAR));
+    let cancel = ("esc", "cancel", Some(Press::ESC));
+    let reading = |word| {
+        vec![
+            plain("↑↓/jk", "scroll"),
+            plain("pgup/pgdn", "page"),
+            open(word),
+            ("esc/v", "close", Some(Press::ESC)),
+        ]
+    };
+    Some(if app.prompt.open {
+        let hints = match app.prompt.kind {
+            PromptKind::AlphaiKey => vec![enter("save key"), clear, cancel],
+            PromptKind::Ticker => vec![text("type a ticker"), enter("add"), cancel],
+            PromptKind::Alert => vec![
+                text(">= 150 / <= 140"),
+                enter("arm"),
+                text("empty clears"),
+                cancel,
+            ],
+            PromptKind::Position => vec![
+                text("qty and average price"),
+                enter("save"),
+                text("empty clears"),
+                cancel,
+            ],
+        };
+        (Modal::Prompt, hints)
     } else if app.ticker_search.open {
-        " type to find · ↑↓ move · enter select · esc cancel".to_string()
-    } else if app.settings.open && app.settings.editing {
-        " enter apply · ctrl-u clear · esc cancel".to_string()
+        let hints = vec![
+            text("type to find"),
+            plain("↑↓", "move"),
+            enter("select"),
+            cancel,
+        ];
+        (Modal::TickerSearch, hints)
     } else if app.settings.open {
         // The settings form is a text input; its keys are not remappable.
-        " ↑↓ move · ←→ change · enter edit/save · esc close".to_string()
+        let hints = settings::keys_help(app.settings.editing).to_vec();
+        (Modal::Settings, hints)
     } else if app.article_overlay.open {
-        " ↑↓/jk scroll · pgup/pgdn page · ⏎ open in browser · esc/v close".to_string()
+        (Modal::Article, reading("open in browser"))
     } else if app.calendar_overlay.is_some() {
-        " ↑↓/jk scroll · pgup/pgdn page · ⏎ open event · esc/v close".to_string()
+        (Modal::Calendar, reading("open event"))
     } else if app.category_picker.open {
-        " ↑↓ move · space toggle · o only this · a all · enter apply · esc cancel".to_string()
+        let hints = vec![
+            plain("↑↓", "move"),
+            key("space", "toggle", ' '),
+            key("o", "only this", 'o'),
+            key("a", "all", 'a'),
+            enter("apply"),
+            cancel,
+        ];
+        (Modal::Categories, hints)
     } else {
-        String::new()
-    };
-    // Help fits its own controls to the modal, including in bare mode.
-    let mut spans = if hints.is_empty() && !app.help.open {
+        return None;
+    })
+}
+
+/// Draws the footer and records what a click on it presses.
+fn render_footer(f: &mut Frame, area: Rect, app: &mut App) {
+    let mut pills = keycap::Pills::new();
+    let mut named = None;
+    let mut spans = if let Some((modal, hints)) = overlay_hints(app) {
+        let line = marked::hint_line(&hints, keycap::cap_style(&app.theme), &app.theme);
+        let spans = line.line.spans.clone();
+        named = Some((modal, line));
+        spans
+    } else if app.help.open {
+        Vec::new()
+    } else {
         let (spans, hint_pills) = hint_spans(app);
         pills = hint_pills;
         spans
-    } else {
-        vec![Span::styled(hints, app.theme.subtle())]
     };
     // What the app did on its own outranks what a source is complaining
     // about: after a fallback the errors are gone anyway, and the notice is
@@ -596,6 +643,12 @@ fn footer_line(app: &App, area: Rect) -> (Paragraph<'static>, Vec<(Rect, hits::B
                 .add_modifier(Modifier::BOLD),
         ));
     }
-    let hits = keycap::place(pills, area.x + shift, area.y, area.right());
-    (Paragraph::new(Line::from(spans)), hits)
+    let x = area.x + shift;
+    app.hits
+        .buttons
+        .extend(keycap::place(pills, x, area.y, area.right()));
+    if let Some((modal, line)) = named {
+        line.record_on(Some(modal), &mut app.hits, x, area.y, area);
+    }
+    f.render_widget(Line::from(spans), area);
 }

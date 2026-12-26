@@ -12,8 +12,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use crate::app::{App, PromptKind};
-use crate::ui::centered;
-use crate::ui::hits::Modal;
+use crate::ui::hits::{Modal, Press};
+use crate::ui::marked::{Marked, hint_line, record_lines};
+use crate::ui::{centered, keycap};
 
 /// Wide enough for the hint line, which is the longest thing in the box.
 const WIDTH: u16 = 56;
@@ -21,24 +22,28 @@ const WIDTH: u16 = 56;
 pub fn render(f: &mut Frame, app: &mut App) {
     let theme = &app.theme;
     let prompt = &app.prompt;
-    let (title, hint) = match prompt.kind {
+    let enter = |word| ("enter", word, Some(Press::ENTER));
+    let esc = ("esc", "cancel", Some(Press::ESC));
+    let (title, hints) = match prompt.kind {
         PromptKind::Alert => {
             super::alerts::render_prompt(f, app);
             return;
         }
         PromptKind::Ticker => (
             " Add ticker ".to_string(),
-            " enter add · esc cancel · Save in settings keeps it",
+            vec![enter("add"), esc, ("", "Save in settings keeps it", None)],
         ),
-        PromptKind::AlphaiKey => (
-            " Connect AlphAI ".to_string(),
-            " enter save key · esc cancel",
-        ),
+        PromptKind::AlphaiKey => (" Connect AlphAI ".to_string(), vec![enter("save key"), esc]),
         // The position line is saved to the config the moment it is
         // entered, so the hint says so rather than pointing at Save.
         PromptKind::Position => (
             format!(" Position · {} ", prompt.target),
-            " qty avg · enter save · empty clears · esc cancel",
+            vec![
+                ("", "qty avg", None),
+                enter("save"),
+                ("", "empty clears", None),
+                esc,
+            ],
         ),
     };
     // Three lines of content plus the frame: input, message, hint.
@@ -59,20 +64,23 @@ pub fn render(f: &mut Frame, app: &mut App) {
         Span::styled("▏", Style::new().fg(theme.accent)),
     ]);
     let message = match &prompt.error {
-        Some(err) => Line::from(Span::styled(
-            format!(" {err}"),
-            Style::new().fg(theme.error),
-        )),
-        None if prompt.kind == PromptKind::AlphaiKey => {
-            Line::from(" Paste your key from alphai.io → Account → API keys").style(theme.subtle())
-        }
-        None => Line::from(Span::raw(" ").style(app.theme.subtle())),
+        Some(err) => Line::styled(format!(" {err}"), Style::new().fg(theme.error)).into(),
+        None if prompt.kind == PromptKind::AlphaiKey => Marked::copy(
+            " Paste your key from alphai.io → Account → API keys",
+            theme.subtle(),
+            theme,
+        ),
+        None => Marked::default(),
     };
-    let hint = Line::from(Span::raw(hint).style(app.theme.subtle()));
-
-    f.render_widget(
-        Paragraph::new(vec![typed, message, hint]).block(theme.modal().title(theme.heading(title))),
-        area,
-    );
-    app.hits.modal = Some((area, Modal::Prompt));
+    let lines = [
+        Marked::from(typed),
+        message,
+        hint_line(&hints, keycap::key_style(theme), theme),
+    ];
+    let block = theme.modal().title(theme.heading(title));
+    let inner = block.inner(area);
+    let text: Vec<Line> = lines.iter().map(|l| l.line.clone()).collect();
+    f.render_widget(Paragraph::new(text).block(block), area);
+    app.hits.overlay(area, Modal::Prompt);
+    record_lines(&mut app.hits, &lines, inner, 0);
 }

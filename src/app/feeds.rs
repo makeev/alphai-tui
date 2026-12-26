@@ -26,7 +26,7 @@ use crate::category::Categories;
 use crate::insider_decision::InsiderDecision;
 use crate::ui;
 
-use super::{App, CalendarSlot, EarningsSlot, NewsScope, RadarSlot, SplitLayout};
+use super::{App, CalendarSlot, EarningsSlot, NewsScope, RadarSlot, SplitLayout, StripScroll};
 
 /// How many TTLs a polling feed's head page may live for. Merges keep the
 /// rows current, so the head fetch is only renewing the side payload and
@@ -831,9 +831,10 @@ impl App {
         }
     }
 
-    /// Whether the visible view is Split with the watchlist overview on it.
+    /// Whether the visible view is Split in a layout that has a line of news
+    /// for every ticker: the desk or the overview.
     pub(crate) fn split_overview(&self) -> bool {
-        self.view_id() == ui::ViewId::Split && self.split_layout == SplitLayout::Overview
+        self.view_id() == ui::ViewId::Split && self.split_layout != SplitLayout::Chart
     }
 
     /// When the feed the cursor just landed on may be fetched, while that is
@@ -1076,6 +1077,7 @@ impl App {
             *field = new;
             self.news_selected = 0;
             self.card_scroll = 0;
+            self.strip = StripScroll::default();
         }
     }
 
@@ -1090,6 +1092,7 @@ impl App {
             self.news_categories = draft;
             self.news_selected = 0;
             self.card_scroll = 0;
+            self.strip = StripScroll::default();
         }
     }
 

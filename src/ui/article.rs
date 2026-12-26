@@ -4,17 +4,68 @@
 //! costs no API requests.
 
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use crate::alphai::{self, Article, EarningsRead, KeyMetric, TickerAnalysis};
 use crate::app::App;
 use crate::event;
+use crate::keymap::Action;
 use crate::theme::Theme;
-use crate::ui::hits::Modal;
-use crate::ui::{centered, news};
+use crate::ui::hits::{Hits, Modal, Press};
+use crate::ui::marked::{self, Mark, Marked};
+use crate::ui::{ViewId, centered, news, view_index, wrap_text};
+
+/// The pages behind an article: the one Enter opens, and the two it picks
+/// from, each under its own name on the card.
+#[derive(Clone, Debug, Default)]
+pub struct Pages {
+    pub enter: Option<String>,
+    pub alphai: Option<String>,
+    pub original: Option<String>,
+}
+
+/// What a card shows.
+pub struct Card<'a> {
+    pub article: &'a Article,
+    pub symbol: &'a str,
+    pub earnings: Option<&'a EarningsRead>,
+    /// The extras the chart bundle knows about a Form 4 filing (stake
+    /// moved, tranches, late filing), alongside the structured trade facts.
+    pub extra: Option<String>,
+    pub pages: Pages,
+}
+
+/// Where a card's links and keys landed. The panes draw from borrowed app
+/// state, so the caller records them once that borrow is over.
+#[must_use]
+#[derive(Default)]
+pub struct Drawn {
+    area: Rect,
+    inner: Rect,
+    title: Marked,
+    head: Vec<Marked>,
+    scroll: u16,
+    /// The pointer to the full earnings read, where the text wrapped to.
+    earnings: Option<Rect>,
+}
+
+impl Drawn {
+    pub fn record(self, hits: &mut Hits) {
+        self.title.record_title(hits, self.area, self.area.y);
+        marked::record_lines(hits, &self.head, self.inner, self.scroll);
+        // Under an overlay the digits do nothing, so neither does a click.
+        if let Some(area) = self.earnings.filter(|_| hits.drawn_on().is_none()) {
+            let six = Press::View(view_index(ViewId::Earnings));
+            hits.text(None, area, Mark::Key(six));
+        }
+    }
+}
 
 /// The fullscreen card overlay (v in the News/Insider views).
 pub fn render(f: &mut Frame, app: &mut App) {
@@ -33,83 +84,44 @@ pub fn render(f: &mut Frame, app: &mut App) {
         26.min(f.area().height.saturating_sub(4)),
     );
     f.render_widget(Clear, area);
+    let out = marked::reading_keys(&app.theme);
     let block = app
         .theme
         .modal()
         .title(app.theme.heading(" Article "))
+        .title_top(out.line.clone().right_aligned())
         .border_style(Style::new().fg(app.theme.accent));
     let earnings = app.find_earnings_by_uid(&a.original.uid);
     let extra = app
         .feeds
         .get(&alphai::insider_key(app.selected_symbol()))
         .and_then(|b| super::insider::event_extra(b.insider_trades(), &a.original.uid));
-    let lines = card_lines(
-        a,
-        app.selected_symbol(),
+    let card = Card {
+        article: a,
+        symbol: app.selected_symbol(),
         earnings,
-        extra.as_deref(),
-        area.width.saturating_sub(2),
-        &app.theme,
-    );
+        extra,
+        pages: app.article_pages(a),
+    };
     let mut scroll = app.article_overlay.scroll;
-    render_card(f, area, block, lines, &mut scroll);
+    let drawn = render_card(f, area, block, &card, &mut scroll, &app.theme);
     app.article_overlay.scroll = scroll;
-    app.hits.modal = Some((area, Modal::Article));
+    app.hits.overlay(area, Modal::Article);
+    out.record_right(&mut app.hits, area, area.y);
+    drawn.record(&mut app.hits);
 }
 
-/// The card as an embedded pane (News view layouts). Scrolls via
-/// `app.card_scroll`; an empty selection renders a bare frame.
+/// The card as an embedded pane with the caller's own key hints. Scrolls
+/// via `scroll`; an empty selection renders a bare frame.
 pub fn render_pane(
     f: &mut Frame,
     area: Rect,
-    article: Option<&Article>,
-    symbol: &str,
-    earnings: Option<&EarningsRead>,
+    card: Option<Card>,
+    hint: &[marked::Hint],
     scroll: &mut u16,
     theme: &Theme,
-) {
-    render_pane_with(
-        f,
-        area,
-        article,
-        symbol,
-        earnings,
-        None,
-        &[("pgup/pgdn", "scroll"), ("v", "expand")],
-        scroll,
-        theme,
-    );
-}
-
-/// The card pane with the caller's own key hint and, for Form 4 filings,
-/// the extras the chart bundle knows (stake moved, tranches, late filing)
-/// alongside the structured trade facts.
-#[allow(clippy::too_many_arguments)]
-pub fn render_pane_with(
-    f: &mut Frame,
-    area: Rect,
-    article: Option<&Article>,
-    symbol: &str,
-    earnings: Option<&EarningsRead>,
-    extra: Option<String>,
-    hint: &[(&str, &str)],
-    scroll: &mut u16,
-    theme: &Theme,
-) {
-    let block = theme.panel().title(news::hint_title(" card ", hint, theme));
-    let Some(a) = article else {
-        f.render_widget(block, area);
-        return;
-    };
-    let lines = card_lines(
-        a,
-        symbol,
-        earnings,
-        extra.as_deref(),
-        area.width.saturating_sub(2),
-        theme,
-    );
-    render_card(f, area, block, lines, scroll);
+) -> Drawn {
+    titled_card(f, area, " card ", hint, card, scroll, theme)
 }
 
 /// The card read in place in the News chart layout (v there): the full
@@ -117,46 +129,58 @@ pub fn render_pane_with(
 pub fn render_reading(
     f: &mut Frame,
     area: Rect,
-    article: Option<&Article>,
-    symbol: &str,
-    earnings: Option<&EarningsRead>,
+    card: Option<Card>,
     scroll: &mut u16,
     theme: &Theme,
-) {
-    let block = theme.panel().title(news::hint_title(
-        " article ",
-        &[("↑↓", "scroll"), ("⏎", "open"), ("v", "back")],
-        theme,
-    ));
-    let Some(a) = article else {
+) -> Drawn {
+    let hint = [
+        ("↑↓", "scroll", None),
+        ("⏎", "open", Some(Press::Action(Action::Open))),
+        ("v", "back", Some(Press::Action(Action::Card))),
+    ];
+    titled_card(f, area, " article ", &hint, card, scroll, theme)
+}
+
+/// The card as a panel under the caller's own `heading`.
+pub(crate) fn titled_card(
+    f: &mut Frame,
+    area: Rect,
+    heading: &str,
+    hint: &[marked::Hint],
+    card: Option<Card>,
+    scroll: &mut u16,
+    theme: &Theme,
+) -> Drawn {
+    let title = news::hint_title(heading, hint, theme);
+    let block = theme.panel().title(title.line.clone());
+    let Some(card) = card else {
         f.render_widget(block, area);
-        return;
+        return Drawn::default();
     };
-    let lines = card_lines(
-        a,
-        symbol,
-        earnings,
-        None,
-        area.width.saturating_sub(2),
-        theme,
-    );
-    render_card(f, area, block, lines, scroll);
+    Drawn {
+        title,
+        ..render_card(f, area, block, &card, scroll, theme)
+    }
 }
 
 /// Shared card body: clamps the scroll to the wrapped height and renders.
 /// The height estimate divides by character width instead of real word-wrap
 /// points, so it can be off by a line or two on very long cards; harmless
-/// for a clamp.
+/// for a clamp, but no row to put a link on: the links all sit in the head,
+/// which is wrapped here by hand.
 fn render_card(
     f: &mut Frame,
     area: Rect,
     block: Block,
-    lines: Vec<Line<'static>>,
+    card: &Card,
     scroll: &mut u16,
-) {
-    let inner_w = area.width.saturating_sub(2);
-    let inner_h = area.height.saturating_sub(2);
-    let max_scroll = wrapped_height(&lines, inner_w).saturating_sub(inner_h);
+    theme: &Theme,
+) -> Drawn {
+    let inner = block.inner(area);
+    let head = card_head(card, inner.width, theme);
+    let mut lines: Vec<Line> = head.iter().map(|l| l.line.clone()).collect();
+    lines.extend(card_lines(card, inner.width, theme));
+    let max_scroll = wrapped_height(&lines, inner.width).saturating_sub(inner.height);
     *scroll = (*scroll).min(max_scroll);
     f.render_widget(
         Paragraph::new(lines)
@@ -165,18 +189,43 @@ fn render_card(
             .block(block),
         area,
     );
+    let earnings = [FULL_READ, READ_ELSEWHERE]
+        .iter()
+        .find_map(|text| find_text(f.buffer_mut(), inner, text));
+    Drawn {
+        area,
+        inner,
+        title: Marked::default(),
+        head,
+        scroll: *scroll,
+        earnings,
+    }
 }
 
-/// Lead with the selected ticker's analysis, or the filing's structured
-/// facts. The general summary and other companies follow that context.
-fn card_lines(
-    a: &Article,
-    symbol: &str,
-    earnings: Option<&EarningsRead>,
-    extra: Option<&str>,
-    width: u16,
-    theme: &Theme,
-) -> Vec<Line<'static>> {
+/// How the card points at the Earnings view: under its own summary of the
+/// read, and where no read is cached.
+const FULL_READ: &str = "press 6 for the full read";
+const READ_ELSEWHERE: &str = "Earnings read · press 6";
+
+/// Where `text` was drawn in `area`, when it is on one row. It sits below
+/// wrapped paragraphs whose height only the frame knows.
+fn find_text(buf: &Buffer, area: Rect, text: &str) -> Option<Rect> {
+    let width = text.width() as u16;
+    let area = area.intersection(buf.area);
+    area.rows().find_map(|row| {
+        (row.x..=row.right().checked_sub(width)?)
+            .find(|&x| {
+                let mut cells = (x..x + width).map(|x| buf[(x, row.y)].symbol());
+                text.graphemes(true).all(|g| cells.next() == Some(g))
+            })
+            .map(|x| Rect::new(x, row.y, width, 1))
+    })
+}
+
+/// The title, which opens what Enter opens, and under it the two pages by
+/// name with the article's age.
+fn card_head(card: &Card, width: u16, theme: &Theme) -> Vec<Marked> {
+    let a = card.article;
     let title = a
         .insider
         .as_ref()
@@ -194,10 +243,49 @@ fn card_lines(
             }
         })
         .unwrap_or_else(|| a.original.title.clone());
-    let mut lines = vec![
-        Line::from(title).bold(),
-        Line::from(news::source_meta(a).join(" · ")).style(theme.subtle()),
-    ];
+    let mut lines: Vec<Marked> = wrap_text(&title, width, Style::new())
+        .into_iter()
+        .map(|row| {
+            let mut line = Marked::default();
+            let text = row.to_string();
+            match &card.pages.enter {
+                Some(url) => {
+                    let style = marked::link_style(theme).bold();
+                    line.push_marked(text, style, Mark::Page(url.clone()));
+                }
+                None => line.push(text, Style::new().bold()),
+            }
+            line
+        })
+        .collect();
+    let page = |url: &Option<String>| url.clone().map(Mark::Page);
+    let mut parts = Vec::new();
+    if card.pages.alphai.is_some() {
+        parts.push((marked::SITE.to_string(), page(&card.pages.alphai)));
+    }
+    let (source, age) = news::source_meta(a);
+    if !source.is_empty() {
+        parts.push((source, page(&card.pages.original)));
+    }
+    if !age.is_empty() {
+        parts.push((age, None));
+    }
+    lines.extend(marked::flow(parts, width, theme));
+    lines
+}
+
+/// Lead with the selected ticker's analysis, or the filing's structured
+/// facts. The general summary and other companies follow that context.
+fn card_lines(card: &Card, width: u16, theme: &Theme) -> Vec<Line<'static>> {
+    let Card {
+        article: a,
+        symbol,
+        earnings,
+        ref extra,
+        ..
+    } = *card;
+    let mut lines = Vec::new();
+    let extra = extra.as_deref();
     lines.extend(trade_lines(a, extra, width as usize, theme));
     lines.extend(event_lines(a, width as usize, theme));
     let selected = a.enrichment.ai_trading_insights.as_ref().and_then(|i| {
@@ -261,7 +349,7 @@ fn card_lines(
                 alphai::short_metric(revenue.1)
             )));
         }
-        lines.push(Line::from("  press 6 for the full read").style(theme.subtle()));
+        lines.push(Line::from(format!("  {FULL_READ}")).style(theme.subtle()));
     } else if alphai::is_earnings_filing(a) {
         lines.push(Line::from(""));
         lines.push(Line::from(vec![

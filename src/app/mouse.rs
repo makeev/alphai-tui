@@ -10,12 +10,23 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
-use super::{App, ArticleOverlay, HelpOverlay};
-use crate::ui::hits::{Button, ListKind, Scroll};
+use super::{App, ArticleOverlay, HelpOverlay, PromptKind, open_url, with_utm};
+use crate::alphai::radar::Evidence;
+use crate::alphai::{self, Article};
+use crate::keymap::Action;
+use crate::portfolio;
+use crate::ui::article::Pages;
+use crate::ui::hits::{Button, ListKind, Modal, Press, Scroll};
 use crate::ui::{self, ViewId};
 
 /// Lines a wheel notch moves a text pane; lists move one row.
 const TEXT_STEP: u16 = 3;
+
+/// `url` as the browser gets it, if it is one a browser opens.
+pub(crate) fn web_page(url: &str) -> Option<String> {
+    let web = url.starts_with("https://") || url.starts_with("http://");
+    web.then(|| with_utm(url))
+}
 
 impl App {
     /// Returns true when the event changed something worth a frame. Mouse
@@ -95,6 +106,7 @@ impl App {
         if let Some(kind) = self.hits.scroll_at(pos) {
             match kind {
                 Scroll::Card => self.card_scroll = text(self.card_scroll),
+                Scroll::TopStory => self.top_story.scroll = text(self.top_story.scroll),
                 Scroll::Earnings => self.earnings_scroll = text(self.earnings_scroll),
             }
             return true;
@@ -132,7 +144,8 @@ impl App {
                     self.move_radar(dir.into());
                     before != self.radar_row()
                 }
-                ListKind::NewsStrip | ListKind::Categories | ListKind::TickerSearch => false,
+                ListKind::NewsStrip => self.strip.step(dir > 0),
+                ListKind::Categories | ListKind::TickerSearch => false,
             };
         }
         if self.hits.card_at(pos).is_some() {
@@ -150,7 +163,7 @@ impl App {
             Button::Score(delta) => self.adjust_min_score(delta),
             Button::Key(action) => {
                 // A click never quits, whatever a remap put on the hint.
-                if action != crate::keymap::Action::Quit {
+                if action != Action::Quit {
                     self.run_action(action);
                 }
             }
@@ -171,55 +184,190 @@ impl App {
         }
     }
 
-    fn click(&mut self, pos: Position) -> bool {
-        if self.prompt.open || self.settings.open {
-            // Text forms keep what was typed: a click on the terminal to
-            // focus it lands here too, and must not throw the line away.
-            return false;
+    /// The pages a card links: Enter's, chosen by the view and `[news]
+    /// news_open`, and both of the ones it chooses from.
+    pub(crate) fn article_pages(&self, a: &Article) -> Pages {
+        Pages {
+            enter: web_page(&self.article_url(a)),
+            alphai: a.alphai_url().as_deref().and_then(web_page),
+            original: web_page(&a.original.url),
         }
-        if self.ticker_search.open {
-            if let Some((ListKind::TickerSearch, row)) = self.hits.list_at(pos) {
-                let matches = self.ticker_matches();
-                if let Some(&idx) = matches.get(row) {
-                    self.ticker_search.selected = Some(idx);
-                    self.handle_ticker_search_key(KeyEvent::from(KeyCode::Enter));
+    }
+
+    /// The same for a story behind a Radar reading, which Enter reaches in
+    /// the News view.
+    pub(crate) fn story_pages(&self, story: &Evidence) -> Pages {
+        let alphai = alphai::article_url_for(&story.uid, &story.title, story.time_published)
+            .as_deref()
+            .and_then(web_page);
+        let original = web_page(&story.url);
+        let first = if self.config.news_open_original() {
+            &original
+        } else {
+            &alphai
+        };
+        Pages {
+            enter: first.clone().or_else(|| original.clone()),
+            alphai,
+            original,
+        }
+    }
+
+    /// The overlay that takes the keys, in the order `handle_key` asks.
+    fn top_modal(&self) -> Option<Modal> {
+        if self.prompt.open {
+            Some(Modal::Prompt)
+        } else if self.ticker_search.open {
+            Some(Modal::TickerSearch)
+        } else if self.settings.open {
+            Some(Modal::Settings)
+        } else if self.article_overlay.open {
+            Some(Modal::Article)
+        } else if self.calendar_overlay.is_some() {
+            Some(Modal::Calendar)
+        } else if self.help.open {
+            Some(Modal::Help)
+        } else if self.category_picker.open {
+            Some(Modal::Categories)
+        } else {
+            None
+        }
+    }
+
+    /// A click on a key named in the text: the key goes to the overlay that
+    /// named it, never through `handle_key`, where Esc quits once the
+    /// overlay is gone.
+    fn press_named(&mut self, on: Option<Modal>, press: Press) -> bool {
+        let key = match (press, on) {
+            (Press::Action(action), None) => {
+                self.press(Button::Key(action));
+                return true;
+            }
+            (Press::View(idx), None) => {
+                self.switch_view(idx);
+                return true;
+            }
+            (Press::Older, None) => {
+                let last = self.visible_articles().map_or(0, <[_]>::len).max(1) - 1;
+                if last != self.news_selected {
+                    self.news_selected = last;
+                    self.card_scroll = 0;
+                }
+                self.request_more_articles();
+                return true;
+            }
+            (Press::Key(key), Some(_)) => key,
+            (Press::Action(action), Some(_)) => match self.keymap.key(action) {
+                Some(key) => key,
+                None => return false,
+            },
+            _ => return false,
+        };
+        // The overlays report a quit key to the runtime; no click is one.
+        match on.expect("the view's presses returned above") {
+            Modal::Prompt => {
+                // An empty line (or a zero) forgets the holding, and no
+                // click takes away what is saved: that one stays a key.
+                if key.code == KeyCode::Enter
+                    && self.prompt.kind == PromptKind::Position
+                    && matches!(
+                        portfolio::parse_entry(&self.prompt.input, &self.prompt.target),
+                        Ok(portfolio::Entry::Clear { .. })
+                    )
+                {
+                    self.prompt.error = Some("press Enter to clear the holding".into());
                     return true;
                 }
+                self.handle_prompt_key(key)
             }
+            Modal::TickerSearch => self.handle_ticker_search_key(key),
+            Modal::Settings => self.handle_settings_key(key),
+            Modal::Article => self.handle_overlay_key(key),
+            Modal::Calendar => self.handle_calendar_card_key(key),
+            Modal::Help => self.handle_help_key(key),
+            Modal::Categories => self.handle_category_key(key),
+        };
+        true
+    }
+
+    /// A click on a Settings row puts the cursor there and, on the row's
+    /// value, presses the key that changes it. Text being typed in another
+    /// row is kept the way Enter keeps it; in the clicked row it goes on.
+    fn click_setting(&mut self, pos: Position) -> bool {
+        let Some((row, key)) = self.hits.setting_at(pos) else {
+            return false;
+        };
+        if self.settings.editing {
+            if row == self.settings.cursor {
+                return false;
+            }
+            self.handle_settings_key(KeyEvent::from(KeyCode::Enter));
+        }
+        self.settings.cursor = row;
+        if let Some(code) = key {
+            self.handle_settings_key(KeyEvent::from(code));
+        }
+        true
+    }
+
+    /// A second click on the row under the cursor: what Enter or v does
+    /// there. Feeds and the calendar open the card (v), which stays in the
+    /// app; the lists without one follow Enter.
+    fn open_again(&mut self, action: Action) -> bool {
+        self.run_action(action);
+        true
+    }
+
+    fn click(&mut self, pos: Position) -> bool {
+        let top = self.top_modal();
+        if let Some(press) = self.hits.key_at(pos, top) {
+            return self.press_named(top, press);
+        }
+        if let Some(url) = self.hits.link_at(pos, top) {
+            open_url(url);
+            // The browser has it; nothing changed on this screen.
             return false;
         }
-        // The reading overlays close on a click outside their box, like
-        // Esc; a click inside is a reader steadying the page.
-        if self.calendar_overlay.is_some() {
-            if self.hits.outside_modal(pos) {
-                self.calendar_overlay = None;
+        match top {
+            // A text form keeps what was typed: a click on the terminal to
+            // focus it lands here too, and must not throw the line away.
+            Some(Modal::Prompt) => return false,
+            Some(Modal::Settings) => return self.click_setting(pos),
+            Some(Modal::TickerSearch) => {
+                if let Some((ListKind::TickerSearch, row)) = self.hits.list_at(pos) {
+                    let matches = self.ticker_matches();
+                    if let Some(&idx) = matches.get(row) {
+                        self.ticker_search.selected = Some(idx);
+                        self.handle_ticker_search_key(KeyEvent::from(KeyCode::Enter));
+                        return true;
+                    }
+                }
+                return false;
+            }
+            // The reading overlays close on a click outside their box, like
+            // Esc; a click inside is a reader steadying the page.
+            Some(modal @ (Modal::Article | Modal::Calendar | Modal::Help)) => {
+                if !self.hits.outside_modal(pos) {
+                    return false;
+                }
+                match modal {
+                    Modal::Article => self.article_overlay = ArticleOverlay::default(),
+                    Modal::Calendar => self.calendar_overlay = None,
+                    _ => self.help = HelpOverlay::default(),
+                }
                 return true;
             }
-            return false;
-        }
-        if self.article_overlay.open {
-            if self.hits.outside_modal(pos) {
-                self.article_overlay = ArticleOverlay::default();
-                return true;
+            Some(Modal::Categories) => {
+                if let Some((ListKind::Categories, row)) = self.hits.list_at(pos)
+                    && row < crate::category::ALL.len()
+                {
+                    self.category_picker.cursor = row;
+                    self.category_picker.draft.toggle(row);
+                    return true;
+                }
+                return false;
             }
-            return false;
-        }
-        if self.help.open {
-            if self.hits.outside_modal(pos) {
-                self.help = HelpOverlay::default();
-                return true;
-            }
-            return false;
-        }
-        if self.category_picker.open {
-            if let Some((ListKind::Categories, row)) = self.hits.list_at(pos)
-                && row < crate::category::ALL.len()
-            {
-                self.category_picker.cursor = row;
-                self.category_picker.draft.toggle(row);
-                return true;
-            }
-            return false;
+            None => {}
         }
         if let Some(idx) = self.hits.pill_at(pos) {
             self.switch_view(idx);
@@ -255,28 +403,29 @@ impl App {
                     return false;
                 }
                 if row == self.news_selected {
-                    // The row under the cursor again: open it, like v.
-                    self.article_overlay = ArticleOverlay {
-                        open: true,
-                        ..Default::default()
-                    };
-                } else {
-                    self.news_selected = row;
-                    self.card_scroll = 0;
+                    return self.open_again(Action::Card);
                 }
+                self.news_selected = row;
+                self.card_scroll = 0;
                 true
             }
             ListKind::People => {
-                if row >= self.insider_people_list().len() || row == self.insider_person {
+                if row >= self.insider_people_list().len() {
                     return false;
+                }
+                if row == self.insider_person {
+                    return self.open_again(Action::Open);
                 }
                 self.insider_person = row;
                 true
             }
             ListKind::Radar => {
                 let rows = self.radar_slot().map_or(0, |s| s.data.results.len());
-                if row >= rows || self.radar_row() == Some(row) {
+                if row >= rows {
                     return false;
+                }
+                if self.radar_row() == Some(row) {
+                    return self.open_again(Action::Open);
                 }
                 self.choose_radar_row(row);
                 true
@@ -293,6 +442,8 @@ impl App {
                 self.news_selected = row;
                 true
             }
+            // Neither Enter nor v does anything in the Portfolio, so a
+            // second click has nothing to follow; p is in its corner.
             ListKind::Portfolio => {
                 if row >= self.positions.len() {
                     return false;
@@ -306,6 +457,9 @@ impl App {
                     return false;
                 };
                 let rows = ui::calendar::agenda(self, self.now());
+                if self.calendar_selection.resolve(&rows) == Some(index) {
+                    return self.open_again(Action::Card);
+                }
                 self.choose_calendar_row(&rows, index);
                 true
             }

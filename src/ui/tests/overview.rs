@@ -12,7 +12,7 @@ use crate::ui::hits::Button;
 
 const BODY: &str = include_str!("../../../tests/fixtures/radar.json");
 /// The fixture's tickers, one with no news, and a provider's own symbol.
-const LIST: [&str; 10] = [
+pub(super) const LIST: [&str; 10] = [
     "TSLA",
     "AAPL",
     "AVGO",
@@ -25,7 +25,7 @@ const LIST: [&str; 10] = [
     "BINANCE:X",
 ];
 
-fn reading() -> Snapshot {
+pub(super) fn reading() -> Snapshot {
     serde_json::from_str(BODY).unwrap()
 }
 
@@ -37,7 +37,7 @@ fn watchlist_request(app: &App) -> RadarRequest {
     }
 }
 
-fn arrive(app: &mut App, data: Snapshot) {
+pub(super) fn arrive(app: &mut App, data: Snapshot) {
     let request = watchlist_request(app);
     app.apply_alphai(alphai::Event::Radar {
         request,
@@ -45,7 +45,9 @@ fn arrive(app: &mut App, data: Snapshot) {
     });
 }
 
-fn overview_app(symbols: &[&str]) -> (App, tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) {
+pub(super) fn overview_app(
+    symbols: &[&str],
+) -> (App, tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) {
     let (mut app, cmds) = empty_app_with_cmds(symbols.iter().map(|s| s.to_string()).collect());
     let donor = fake_app();
     for (i, symbol) in symbols.iter().enumerate() {
@@ -55,11 +57,12 @@ fn overview_app(symbols: &[&str]) -> (App, tokio::sync::mpsc::UnboundedReceiver<
         app.data.insert(symbol.to_string(), data);
     }
     app.frozen_now = reading().as_of;
+    app.split_layout = SplitLayout::Overview;
     cache_empty_calendar(&mut app);
     (app, cmds)
 }
 
-fn sent(cmds: &mut tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) -> (usize, usize) {
+pub(super) fn sent(cmds: &mut tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) -> (usize, usize) {
     let (mut radar, mut news) = (0, 0);
     while let Ok(cmd) = cmds.try_recv() {
         match cmd {
@@ -258,7 +261,7 @@ fn x_and_the_pills_switch_the_layout_and_the_config_starts_it() {
     let (mut app, _cmds) = overview_app(&["TSLA", "AAPL"]);
     assert_eq!(app.split_layout, SplitLayout::Overview);
     let screen = render_sized(&mut app, 137, 37);
-    assert!(screen.contains(" x  overview chart "), "{screen}");
+    assert!(screen.contains(" x  desk overview chart "), "{screen}");
     assert!(
         app.hits
             .buttons
@@ -268,6 +271,8 @@ fn x_and_the_pills_switch_the_layout_and_the_config_starts_it() {
     press(&mut app, KeyCode::Char('x'));
     let screen = render_sized(&mut app, 137, 37);
     assert!(!screen.contains("News/usual"), "{screen}");
+    press(&mut app, KeyCode::Char('x'));
+    assert_eq!(app.split_layout, SplitLayout::Desk);
     press(&mut app, KeyCode::Char('x'));
     assert_eq!(app.split_layout, SplitLayout::Overview);
 
@@ -279,7 +284,7 @@ fn x_and_the_pills_switch_the_layout_and_the_config_starts_it() {
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(resolved.ui.split_layout, SplitLayout::Chart);
     let (resolved, warnings) = resolve("[ui]\nsplit_layout = \"grid\"");
-    assert_eq!(resolved.ui.split_layout, SplitLayout::Overview);
+    assert_eq!(resolved.ui.split_layout, SplitLayout::Desk);
     assert!(warnings.iter().any(|w| w.contains("split_layout")));
 }
 

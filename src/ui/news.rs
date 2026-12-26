@@ -7,14 +7,15 @@ use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use crate::alphai::{self, Article};
-use crate::app::{App, FeedKind, NewsLayout, NewsScope};
+use crate::app::{App, FeedKind, NewsLayout, NewsScope, StripScroll};
 use crate::category::{self, Categories};
 use crate::keymap::Action;
 use crate::theme::Theme;
-use crate::ui::hits::Button;
-use crate::ui::hits::{ListKind, Modal, Scroll};
+use crate::ui::article::{self, Card};
+use crate::ui::hits::{Button, ListKind, Modal, Press, Scroll};
 use crate::ui::keycap::{self, Pills, Title};
-use crate::ui::{Hint, View, ViewId};
+use crate::ui::marked::{self, Mark, Marked, centered_x, record_lines};
+use crate::ui::{Hint, View, ViewId, wrap_text};
 
 /// Below this width the Side layout drops the card pane so the list keeps
 /// readable columns; v still opens the fullscreen card.
@@ -100,7 +101,9 @@ impl View for NewsView {
             NewsScope::Events => app.feeds.get(&symbol).and_then(|b| b.sentiment()),
             _ => bundle.sentiment(),
         };
-        f.render_widget(head_line(app, sentiment), head);
+        let over = head_line(app, sentiment);
+        f.render_widget(&over.line, head);
+        over.record(&mut app.hits, head.x, head.y, head);
 
         if bundle.articles.is_empty() {
             let msg = empty_feed_message(app, scope, &label);
@@ -143,20 +146,20 @@ impl View for NewsView {
             let uid = selected.map(|a| a.original.uid.clone()).unwrap_or_default();
             let mut scroll = app.article_overlay.scroll;
             let theme = app.theme;
-            crate::ui::article::render_reading(
-                f,
-                card,
-                selected,
-                &symbol,
-                app.find_earnings_by_uid(&uid),
-                &mut scroll,
-                &theme,
-            );
+            let shown = selected.map(|article| Card {
+                article,
+                symbol: &symbol,
+                earnings: app.find_earnings_by_uid(&uid),
+                extra: None,
+                pages: app.article_pages(article),
+            });
+            let drawn = article::render_reading(f, card, shown, &mut scroll, &theme);
             app.article_overlay.scroll = scroll;
             app.article_overlay.inline = true;
             // The in-place read is the overlay for the mouse too: the
             // wheel scrolls it and a click above it (on the chart) closes.
-            app.hits.modal = Some((card, Modal::Article));
+            app.hits.overlay(card, Modal::Article);
+            drawn.record(&mut app.hits);
             return;
         }
         let (list_area, card_area, full) = match panes {
@@ -183,7 +186,12 @@ impl View for NewsView {
             at_edge,
             &theme,
         ) {
-            block = block.title_bottom(hint);
+            block = block.title_bottom(hint.line.clone());
+            hint.record_title(
+                &mut app.hits,
+                list_area,
+                list_area.bottom().saturating_sub(1),
+            );
         }
 
         let now = Utc::now();
@@ -223,15 +231,19 @@ impl View for NewsView {
             let selected = bundle.articles.get(app.news_selected);
             let uid = selected.map(|a| a.original.uid.clone()).unwrap_or_default();
             let mut scroll = app.card_scroll;
-            crate::ui::article::render_pane(
-                f,
-                card_area,
-                selected,
-                &symbol,
-                app.find_earnings_by_uid(&uid),
-                &mut scroll,
-                &theme,
-            );
+            let shown = selected.map(|article| Card {
+                article,
+                symbol: &symbol,
+                earnings: app.find_earnings_by_uid(&uid),
+                extra: None,
+                pages: app.article_pages(article),
+            });
+            let hint = [
+                ("pgup/pgdn", "scroll", None),
+                ("v", "expand", Some(Press::Action(Action::Card))),
+            ];
+            let drawn = article::render_pane(f, card_area, shown, &hint, &mut scroll, &theme);
+            drawn.record(&mut app.hits);
             app.card_scroll = scroll;
             app.hits.scrolls.push((card_area, Scroll::Card));
         }
@@ -297,28 +309,35 @@ pub(crate) fn feed_bottom_hint(
     loading: bool,
     at_edge: bool,
     theme: &Theme,
-) -> Option<Line<'static>> {
+) -> Option<Marked> {
+    let warn = Style::new().fg(theme.warn);
     if gated {
-        return Some(
-            Line::from(format!(" {} ", crate::alphai::ARCHIVE_GATE_MSG))
-                .style(Style::new().fg(theme.warn)),
-        );
+        let text = format!(" {} ", crate::alphai::ARCHIVE_GATE_MSG);
+        return Some(Marked::copy(&text, warn, theme));
     }
     if let Some(e) = page_error {
-        return Some(Line::from(format!(" {e} ")).style(Style::new().fg(theme.error)));
+        return Some(
+            Line::from(format!(" {e} "))
+                .style(Style::new().fg(theme.error))
+                .into(),
+        );
     }
     if loading {
-        return Some(Line::from(" loading… ").style(theme.subtle()));
+        return Some(Line::from(" loading… ").style(theme.subtle()).into());
     }
     if !has_more {
         return None;
     }
-    let hint = Line::from(" ↓ load older articles ");
-    Some(if at_edge {
-        hint.style(Style::new().fg(theme.accent))
+    let style = if at_edge {
+        Style::new().fg(theme.accent)
     } else {
-        hint.style(theme.subtle())
-    })
+        theme.subtle()
+    };
+    let mut hint = Marked::default();
+    hint.push(" ", style);
+    hint.push_marked("↓ load older articles", style, Mark::Key(Press::Older));
+    hint.push(" ", style);
+    Some(hint)
 }
 
 /// What a news list's title shows: the scope among the four, the score
@@ -592,12 +611,16 @@ pub(super) fn render_connect(f: &mut Frame, area: Rect, app: &mut App, title: &s
     } else {
         "Free key at alphai.io"
     };
-    lines.push(Line::from(signup).style(theme.subtle()));
+    let signup = Marked::copy(signup, theme.subtle(), theme);
+    let signup_row = lines.len() as u16;
+    lines.push(signup.line.clone());
     if inner.height >= 6 {
         lines.push(Line::from("Account → API keys").style(theme.subtle()));
     }
     let body = super::centered(area, inner.width, lines.len() as u16);
-    let x = body.x + body.width.saturating_sub(width) / 2;
+    let x = centered_x(body, signup.line.width() as u16);
+    signup.record(&mut app.hits, x, body.y + signup_row, body);
+    let x = centered_x(body, width);
     app.hits.buttons.push((
         Rect::new(x, body.y + offset, width.min(body.width), 1),
         Button::Key(Action::Open),
@@ -605,33 +628,55 @@ pub(super) fn render_connect(f: &mut Frame, area: Rect, app: &mut App, title: &s
     f.render_widget(Paragraph::new(lines).centered(), body);
 }
 
-/// Compact news strip for the Split view: the freshest articles for the
-/// current scope, read only. Selection, detail pane and article opening live
-/// in the full News view.
-pub fn render_panel(f: &mut Frame, area: Rect, app: &mut App) {
+/// The frame of a cursorless feed panel and the key of the feed to draw in
+/// it. None when there is nothing to list yet, and then what stands in for
+/// the list is already drawn.
+pub(crate) fn strip_frame(
+    f: &mut Frame,
+    area: Rect,
+    app: &mut App,
+) -> Option<(Block<'static>, String)> {
     if !app.alphai_enabled {
-        return render_connect(f, area, app, "News");
+        render_connect(f, area, app, "News");
+        return None;
     }
     let key = app.news_cache_key();
-    let scope = app.news_scope;
-    let label = scope.label(app.selected_symbol()).to_string();
     let symbol = app.selected_symbol().to_string();
     let (block, buttons) = NewsTitle::of(app, &symbol, false).panel(area, &app.theme);
     // The strip has no cursor of its own, but its scope and score keys
     // act on its feed.
     app.hits.buttons.extend(buttons);
     if render_gate(f, area, &block, app, &key) {
-        return;
+        return None;
     }
-    let bundle = &app.feeds[&key];
-    if bundle.articles.is_empty() {
-        let msg = empty_feed_message(app, scope, &label);
+    if app.feeds[&key].articles.is_empty() {
+        let msg = empty_feed_message(app, app.news_scope, app.news_scope.label(&symbol));
         f.render_widget(
-            Paragraph::new(Line::from(msg).style(app.theme.subtle())).block(block),
+            Paragraph::new(Line::from(msg).style(app.theme.subtle()))
+                .wrap(Wrap { trim: true })
+                .block(block),
             area,
         );
-        return;
+        return None;
     }
+    Some((block, key))
+}
+
+/// Compact news strip for the Split view: the freshest articles for the
+/// current scope, read only. Selection, detail pane and article opening live
+/// in the full News view.
+pub fn render_panel(f: &mut Frame, area: Rect, app: &mut App) {
+    let Some((block, key)) = strip_frame(f, area, app) else {
+        return;
+    };
+    let scope = app.news_scope;
+    let bundle = &app.feeds[&key];
+    let rows_area = block.inner(area);
+    let last = bundle
+        .articles
+        .len()
+        .saturating_sub(usize::from(rows_area.height));
+    let first = app.strip.first(&key, &bundle.articles, last);
 
     let now = Utc::now();
     // The strip has no cursor, so no marker column to account for.
@@ -652,11 +697,12 @@ pub fn render_panel(f: &mut Frame, area: Rect, app: &mut App) {
     let rows: Vec<Row> = bundle
         .articles
         .iter()
+        .skip(first)
         .map(|a| article_row(a, &ctx, app.is_unseen(&key, a)))
         .collect();
-    let rows_area = block.inner(area);
     f.render_widget(Table::new(rows, widths).block(block), area);
-    app.hits.list(rows_area, 0, ListKind::NewsStrip);
+    app.hits.list(rows_area, first, ListKind::NewsStrip);
+    app.strip = StripScroll::drawn(key, &bundle.articles, first, last);
 }
 
 /// What a feed row needs beyond the article itself: the same for every row
@@ -803,7 +849,19 @@ fn article_widths(scope: NewsScope, full: bool, category_w: u16) -> Vec<Constrai
     widths
 }
 
-fn head_line(app: &App, sentiment: Option<&crate::alphai::SentimentSummary>) -> Paragraph<'static> {
+/// The line over the list: what the scope covers and the scope after it,
+/// or the ticker's sentiment.
+fn head_line(app: &App, sentiment: Option<&crate::alphai::SentimentSummary>) -> Marked {
+    let subtle = app.theme.subtle();
+    let scope = |covers: String, next: &str| {
+        let mut line = Marked::default();
+        line.push(format!(" {covers} · "), subtle);
+        let at = line.line.width();
+        line.push("f", keycap::cap_style(&app.theme));
+        line.push(format!(": {next}"), subtle);
+        line.mark_from(at, Press::Action(Action::CycleScope));
+        line
+    };
     match app.news_scope {
         NewsScope::Market => {
             let grouping = if app.collapse_news {
@@ -811,34 +869,23 @@ fn head_line(app: &App, sentiment: Option<&crate::alphai::SentimentSummary>) -> 
             } else {
                 "all articles"
             };
-            return Paragraph::new(
-                Line::from(format!(" market-wide feed · {grouping} · f: trending"))
-                    .style(app.theme.subtle()),
-            );
+            return scope(format!("market-wide feed · {grouping}"), "trending");
         }
         NewsScope::Trending => {
-            return Paragraph::new(
-                Line::from(format!(
-                    " trending · top 10 of the last 48h · f: back to {}",
-                    app.selected_symbol()
-                ))
-                .style(app.theme.subtle()),
-            );
+            let next = format!("back to {}", app.selected_symbol());
+            return scope("trending · top 10 of the last 48h".into(), &next);
         }
         NewsScope::Events => {
-            return Paragraph::new(
-                Line::from(" corporate events · SEC filings and press releases · f: market")
-                    .style(app.theme.subtle()),
-            );
+            let covers = "corporate events · SEC filings and press releases";
+            return scope(covers.into(), "market");
         }
         NewsScope::Ticker => {}
     }
     let Some(s) = sentiment else {
-        return Paragraph::new(Line::from(""));
+        return Marked::default();
     };
-    let subtle = app.theme.subtle();
     let faint = app.theme.faint();
-    Paragraph::new(Line::from(vec![
+    Marked::from(Line::from(vec![
         Span::styled(format!(" {}d sentiment  ", s.days), subtle),
         Span::styled(
             format!("▲ {} bullish", s.bullish),
@@ -857,8 +904,9 @@ fn head_line(app: &App, sentiment: Option<&crate::alphai::SentimentSummary>) -> 
 
 /// Renders the error / loading placeholder when there is nothing to
 /// list yet. Returns true when the caller should stop.
-pub fn render_gate(f: &mut Frame, area: Rect, block: &Block, app: &App, key: &str) -> bool {
-    render_gate_with(f, area, block, app, key, !app.feeds.contains_key(key))
+pub fn render_gate(f: &mut Frame, area: Rect, block: &Block, app: &mut App, key: &str) -> bool {
+    let missing = !app.feeds.contains_key(key);
+    render_gate_with(f, area, block, app, key, missing)
 }
 
 /// The same states for a surface that is not a feed: `missing` says
@@ -867,26 +915,32 @@ pub fn render_gate_with(
     f: &mut Frame,
     area: Rect,
     block: &Block,
-    app: &App,
+    app: &mut App,
     key: &str,
     missing: bool,
 ) -> bool {
     if let Some(err) = app.alphai_errors.get(key) {
-        let lines = vec![
-            Line::from(""),
-            Line::from(Span::styled(
-                format!("  {err}"),
-                Style::new().fg(app.theme.error),
-            )),
-            Line::from(""),
-            Line::from("  press r to retry").style(app.theme.subtle()),
-        ];
-        f.render_widget(
-            Paragraph::new(lines)
-                .wrap(Wrap { trim: false })
-                .block(block.clone()),
-            area,
-        );
+        let theme = app.theme;
+        let inner = block.inner(area);
+        let red = Style::new().fg(theme.error);
+        // Wrapped by hand, so the retry under it has a row to click on. A
+        // key that was refused says where to get another.
+        let mut lines = vec![Marked::default()];
+        for row in wrap_text(err, inner.width.saturating_sub(4), red) {
+            lines.push(Marked::copy(&format!("  {row}"), red, &theme));
+        }
+        lines.push(Marked::default());
+        let mut retry = Marked::default();
+        retry.push("  ", theme.subtle());
+        let at = retry.line.width();
+        retry.push("press ", theme.subtle());
+        retry.push("r", keycap::key_style(&theme));
+        retry.push(" to retry", theme.subtle());
+        retry.mark_from(at, Press::Action(Action::Refresh));
+        lines.push(retry);
+        let text: Vec<Line> = lines.iter().map(|l| l.line.clone()).collect();
+        f.render_widget(Paragraph::new(text).block(block.clone()), area);
+        record_lines(&mut app.hits, &lines, inner, 0);
         return true;
     }
     if missing {
@@ -907,33 +961,39 @@ pub fn display_impact<'a>(a: &'a Article, ticker: &str) -> Option<&'a crate::alp
         .or_else(|| a.enrichment.tickers.first().and_then(|t| a.impact_for(t)))
 }
 
-/// A panel title that is a heading plus a dim key hint, e.g.
-/// " article · ⏎ open · v card ".
-pub(crate) fn hint_title(heading: &str, hints: &[(&str, &str)], theme: &Theme) -> Line<'static> {
-    let mut spans = vec![Span::styled(
-        heading.to_string(),
-        Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
-    )];
-    keycap::push_hints(&mut spans, hints, theme);
-    Line::from(spans)
+/// A panel title that is a heading plus its keys, each on its plate with
+/// its word: " card  v  expand ".
+pub(crate) fn hint_title(heading: &str, hints: &[marked::Hint], theme: &Theme) -> Marked {
+    let style = Style::new().fg(theme.accent).add_modifier(Modifier::BOLD);
+    let mut title = Marked::from(Line::from(Span::styled(heading.to_string(), style)));
+    for (key, word, press) in hints {
+        let at = title.line.width();
+        title.push(
+            format!(" {} ", keycap::label(key)),
+            keycap::key_style(theme),
+        );
+        title.push(format!(" {word}"), theme.subtle());
+        if let Some(press) = press {
+            title.mark_from(at, *press);
+        }
+        title.push(" ", theme.subtle());
+    }
+    title
 }
 
-/// Short attribution kept at the top of an article card.
-pub(crate) fn source_meta(a: &Article) -> Vec<String> {
+/// The outlet and the age at the top of an article card; either can be
+/// empty.
+pub(crate) fn source_meta(a: &Article) -> (String, String) {
     let source = if a.original.source_domain.is_empty() {
         a.original.source.clone()
     } else {
         a.original.source_domain.clone()
     };
-    let mut meta: Vec<String> = Vec::new();
-    if !source.is_empty() {
-        meta.push(source);
-    }
-    let age = a.age(Utc::now());
+    let mut age = a.age(Utc::now());
     if !age.is_empty() {
-        meta.push(format!("{age} ago"));
+        age.push_str(" ago");
     }
-    meta
+    (source, age)
 }
 
 /// Under 15 minutes old counts as breaking; unparsable timestamps never do.
@@ -952,11 +1012,16 @@ pub fn score_cell(score: i64, theme: &Theme) -> Cell<'static> {
 }
 
 pub(crate) fn sentiment_cell(sentiment: Option<&str>, theme: &Theme) -> Cell<'static> {
+    let (glyph, style) = sentiment_mark(sentiment, theme);
+    Cell::from(glyph).style(style)
+}
+
+pub(crate) fn sentiment_mark(sentiment: Option<&str>, theme: &Theme) -> (&'static str, Style) {
     match sentiment {
-        Some("positive") => Cell::from("▲").style(Style::new().fg(theme.pos)),
-        Some("negative") => Cell::from("▼").style(Style::new().fg(theme.neg)),
-        Some(_) => Cell::from("·").style(theme.faint()),
-        None => Cell::from(" "),
+        Some("positive") => ("▲", Style::new().fg(theme.pos)),
+        Some("negative") => ("▼", Style::new().fg(theme.neg)),
+        Some(_) => ("·", theme.faint()),
+        None => (" ", Style::new()),
     }
 }
 

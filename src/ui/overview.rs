@@ -285,6 +285,25 @@ fn render_list(f: &mut Frame, area: Rect, app: &mut App, now: DateTime<Utc>) {
         .list(rows_area, app.table_state.offset(), ListKind::Watchlist);
 }
 
+/// What stands in for a ticker's story while the reading has none: nothing
+/// may read as "no news" before the answer that says so.
+pub(crate) fn no_reading(app: &App, symbol: &str, covered: bool) -> &'static str {
+    let key = App::watchlist_radar_key();
+    let asked = app
+        .radar
+        .get(&key)
+        .is_some_and(|slot| slot.tickers.iter().any(|t| t == symbol));
+    if asked {
+        "no news found"
+    } else if !covered {
+        "prices only"
+    } else if app.alphai_errors.contains_key(&key) {
+        ""
+    } else {
+        "…"
+    }
+}
+
 /// `covered` is whether the reading's request names the ticker: not a
 /// provider's own spelling, and not past the hundredth.
 fn list_row(
@@ -388,15 +407,7 @@ fn list_row(
                 cells.push(Cell::from(""));
             }
             cells.push(Cell::from(""));
-            let text = if asked {
-                "no news found"
-            } else if !covered {
-                "prices only"
-            } else if app.alphai_errors.contains_key(&App::watchlist_radar_key()) {
-                ""
-            } else {
-                "…"
-            };
+            let text = no_reading(app, symbol, covered);
             let used: usize = latest.iter().map(Span::width).sum();
             if width > used {
                 latest.push(Span::styled(ellipsize(text, width - used), theme.faint()));

@@ -11,8 +11,9 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::App;
 use crate::domain::fmt_price;
-use crate::ui::hits::{ListKind, Modal};
-use crate::ui::{centered, ellipsize, pad_right};
+use crate::ui::hits::{ListKind, Modal, Press};
+use crate::ui::marked::hint_line;
+use crate::ui::{centered, ellipsize, keycap, pad_right};
 
 pub fn render(f: &mut Frame, app: &mut App) {
     let matches = app.ticker_matches();
@@ -144,12 +145,17 @@ pub fn render(f: &mut Frame, app: &mut App) {
         rows
     };
     f.render_widget(Paragraph::new(rows), list);
-    let hint = if keys.width >= 61 {
-        " ↑↓ move · enter select · esc cancel · ctrl-u clear"
-    } else {
-        " ↑↓ move · enter select · esc cancel"
-    };
-    f.render_widget(Paragraph::new(hint).style(theme.subtle()), keys);
-    app.hits.modal = Some((area, Modal::TickerSearch));
+    let mut hints = vec![
+        ("↑↓", "move", None),
+        ("enter", "select", Some(Press::ENTER)),
+        ("esc", "cancel", Some(Press::ESC)),
+    ];
+    if keys.width >= 61 {
+        hints.push(("ctrl-u", "clear", Some(Press::CLEAR)));
+    }
+    let hints = hint_line(&hints, keycap::key_style(theme), theme);
+    f.render_widget(&hints.line, keys);
+    app.hits.overlay(area, Modal::TickerSearch);
+    hints.record(&mut app.hits, keys.x, keys.y, keys);
     app.hits.list(list, skip, ListKind::TickerSearch);
 }

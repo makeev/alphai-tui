@@ -281,8 +281,9 @@ pub struct UiConfig {
     /// Startup layout of the Summary view: "cards" (default), "heatmap" or
     /// "compare"; the x key cycles it live.
     pub summary_layout: Option<String>,
-    /// Startup layout of the Split view: "overview" (default), the whole
-    /// watchlist with its news, or "chart", the selected ticker's chart
+    /// Startup layout of the Split view: "desk" (default), the chart, the
+    /// news and the tickers side by side, "overview", the whole watchlist
+    /// as a table with its news, or "chart", the selected ticker's chart
     /// over the list; the x key switches it live.
     pub split_layout: Option<String>,
     /// How long fetched AlphAI data (news, sentiment, insider) stays fresh
@@ -803,7 +804,7 @@ fn resolve_ui(raw: Option<&UiConfig>, warnings: &mut Vec<String>) -> UiDefaults 
         match crate::app::SplitLayout::from_name(layout) {
             Some(l) => out.split_layout = l,
             None => warnings.push(format!(
-                "[ui] split_layout: unknown \"{layout}\" (overview or chart), keeping overview"
+                "[ui] split_layout: unknown \"{layout}\" (desk, overview or chart), keeping desk"
             )),
         }
     }

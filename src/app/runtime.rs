@@ -10,7 +10,8 @@ use futures_util::StreamExt;
 use ratatui::DefaultTerminal;
 
 use super::App;
-use crate::{motion, terminal, ui};
+use crate::terminal::{self, Colors, Heard};
+use crate::{motion, ui};
 
 const CLOCK: Duration = Duration::from_secs(1);
 
@@ -21,6 +22,8 @@ impl App {
         let mut source_open = true;
         let synchronized = self.synchronized_output && terminal::synchronized_output_supported();
         let mut capture = MouseCapture::default();
+        // After the stream is open: the answer comes in with the keys.
+        let mut colors = Colors::ask(&mut io::stdout(), Instant::now())?;
         loop {
             // The M key and the settings row flip the flag; the terminal
             // follows here, before the frame that shows the notice.
@@ -29,7 +32,8 @@ impl App {
             frames.tick(now);
             self.fallback_if_stuck();
             self.ensure_alphai_data();
-            if frames.ready(now) {
+            let hold = colors.hold(now);
+            if hold.is_none() && frames.ready(now) {
                 let bell = self.alerts.tick(now);
                 terminal::draw_frame(&mut std::io::stdout(), synchronized, || {
                     terminal.draw(|f| ui::draw(f, self)).map(|_| ())
@@ -46,12 +50,21 @@ impl App {
             if let Some(rested) = self.feed_rest_until(Instant::now()) {
                 deadline = deadline.min(rested);
             }
+            if let Some(until) = hold {
+                deadline = until;
+            }
             tokio::select! {
                 event = events.next() => {
                     match event.transpose()? {
                         None => return Ok(()),
                         Some(Event::Key(key)) if key.kind == KeyEventKind::Press => {
-                            if self.handle_key(key) { return Ok(()); }
+                            match colors.hear(&key, Instant::now()) {
+                                Heard::Key => {
+                                    if self.handle_key(key) { return Ok(()); }
+                                }
+                                Heard::Reply => continue,
+                                Heard::Canvas(canvas) => self.set_canvas(canvas),
+                            }
                             frames.dirty = true;
                         }
                         Some(Event::Mouse(mouse)) => {

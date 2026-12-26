@@ -20,12 +20,13 @@ use ratatui::widgets::{Cell, Paragraph, Row, Table};
 
 use crate::alphai::radar::{Cluster, ELEVATED, Filing, Reading, Snapshot, TONE_LEAN};
 use crate::alphai::{self, RadarScope, RadarWindow};
-use crate::app::App;
+use crate::app::{App, web_page};
 use crate::keymap::Action;
 use crate::theme::Theme;
 use crate::ui::chart::move_color;
-use crate::ui::hits::{Button, Hits, ListKind};
+use crate::ui::hits::{Button, Hits, ListKind, Press};
 use crate::ui::keycap::{self, Pills, Title};
+use crate::ui::marked::{Marked, record_lines};
 use crate::ui::{Hint, View, ViewId, ellipsize, news, time_axis};
 
 /// Cells of the activity gauge: four up to the elevated line, two past it.
@@ -134,7 +135,9 @@ pub(crate) fn render_radar(f: &mut Frame, area: Rect, app: &mut App, now: DateTi
         return;
     };
     let theme = app.theme;
-    block = block.title_bottom(status(app, &key, list_area.width, now).right_aligned());
+    let mut below = Marked::from(status(app, &key, list_area.width, now));
+    below.mark_name(&retries(app), Press::Action(Action::Refresh));
+    block = block.title_bottom(below.line.clone().right_aligned());
     if slot.data.results.is_empty() {
         let hours = app.radar_window.name();
         let msg = match app.radar_scope {
@@ -201,6 +204,8 @@ pub(crate) fn render_radar(f: &mut Frame, area: Rect, app: &mut App, now: DateTi
     f.render_stateful_widget(table, list_area, &mut app.radar_state);
     app.hits
         .list(rows_area, app.radar_state.offset(), ListKind::Radar);
+    let bottom = list_area.bottom().saturating_sub(1);
+    below.record_right(&mut app.hits, list_area, bottom);
 
     if let Some(area) = detail_area
         && let Some(reading) = app.radar_reading()
@@ -211,8 +216,11 @@ pub(crate) fn render_radar(f: &mut Frame, area: Rect, app: &mut App, now: DateTi
         let context = app
             .radar_slot()
             .is_some_and(|slot| slot.data.event_context.available());
-        render_detail(f, inner, app, reading, context, now);
+        let columns = render_detail(f, inner, app, reading, context, now);
         app.hits.buttons.extend(buttons);
+        for (area, lines) in columns {
+            record_lines(&mut app.hits, &lines, area, 0);
+        }
     }
 }
 
@@ -576,14 +584,21 @@ pub(crate) fn context_notes(r: &Reading, now: DateTime<Utc>) -> Vec<String> {
     notes
 }
 
+/// "r retries", or nothing with no key for it.
+fn retries(app: &App) -> String {
+    keycap::key_word(app, Action::Refresh).map_or(String::new(), |key| format!("{key} retries"))
+}
+
 /// When the reading ends and how late the plan gets it, or what went wrong
 /// with the last request. The delay is never left out: a count an hour old
 /// must not pass for a live one.
 pub(crate) fn status(app: &App, key: &str, width: u16, now: DateTime<Utc>) -> Line<'static> {
     let theme = &app.theme;
     if let Some(error) = app.alphai_errors.get(key) {
-        let retry = keycap::key_word(app, Action::Refresh)
-            .map_or(String::new(), |key| format!(" · {key} retries"));
+        let retry = match retries(app) {
+            keys if keys.is_empty() => keys,
+            keys => format!(" · {keys}"),
+        };
         // The rows of the last reading stay, and so does their time.
         let kept = app.radar.get(key).map_or(String::new(), |slot| {
             format!(" {} ·", as_of(app, &slot.data, now))
@@ -608,7 +623,14 @@ pub(crate) fn status(app: &App, key: &str, width: u16, now: DateTime<Utc>) -> Li
         })
         .style(theme.subtle());
     };
-    Line::from(format!(" {} ", as_of(app, &slot.data, now))).style(theme.subtle())
+    let mut text = as_of(app, &slot.data, now);
+    if text.chars().count() + 4 > usize::from(width) {
+        // A narrow panel drops words, never the delay.
+        text = text
+            .replacen("news as of ", "", 1)
+            .replacen(" on this plan", "", 1);
+    }
+    Line::from(format!(" {text} ")).style(theme.subtle())
 }
 
 fn as_of(app: &App, data: &Snapshot, now: DateTime<Utc>) -> String {
@@ -666,16 +688,20 @@ fn render_detail(
     r: &Reading,
     context: bool,
     now: DateTime<Utc>,
-) {
+) -> Vec<(Rect, Vec<Marked>)> {
+    let mut draw = |lines: Vec<Marked>, area: Rect| {
+        let text: Vec<Line> = lines.iter().map(|l| l.line.clone()).collect();
+        f.render_widget(Paragraph::new(text), area);
+        (area, lines)
+    };
     if area.width < TWO_COLUMNS {
         let mut lines = story_lines(app, r, area.width, now);
         // One column: the SEC side takes the blank line over the stories,
         // and only when it has something to say.
         if context && let Some(line) = context_line(app, r, now) {
-            lines[2] = line;
+            lines[2] = line.into();
         }
-        f.render_widget(Paragraph::new(lines), area);
-        return;
+        return vec![draw(lines, area)];
     }
     let [left, _, right] = Layout::horizontal([
         Constraint::Percentage(62),
@@ -683,11 +709,10 @@ fn render_detail(
         Constraint::Min(0),
     ])
     .areas(area);
-    f.render_widget(Paragraph::new(story_lines(app, r, left.width, now)), left);
-    f.render_widget(
-        Paragraph::new(context_lines(app, r, right.width, context, now)),
-        right,
-    );
+    vec![
+        draw(story_lines(app, r, left.width, now), left),
+        draw(context_lines(app, r, right.width, context, now), right),
+    ]
 }
 
 /// The filings and the insider buying in one line, or none.
@@ -724,8 +749,9 @@ fn cluster_text(cluster: &Cluster, now: DateTime<Utc>) -> String {
     format!("{} insiders bought{when}", cluster.buyers)
 }
 
-/// The reading in words, then the stories behind it.
-fn story_lines(app: &App, r: &Reading, width: u16, now: DateTime<Utc>) -> Vec<Line<'static>> {
+/// The reading in words, then the stories behind it, each a link to where
+/// Enter would take it in the News view and its outlet to the original.
+fn story_lines(app: &App, r: &Reading, width: u16, now: DateTime<Utc>) -> Vec<Marked> {
     let theme = &app.theme;
     let width = usize::from(width);
     let window = app.radar_window.name();
@@ -789,7 +815,9 @@ fn story_lines(app: &App, r: &Reading, width: u16, now: DateTime<Utc>) -> Vec<Li
             spans
         }
     };
-    let mut lines = vec![Line::from(count), Line::from(tone), Line::from("")];
+    let mut lines = [Line::from(count), Line::from(tone), Line::from("")]
+        .map(Marked::from)
+        .to_vec();
     for story in &r.evidence {
         let when = story
             .time_published
@@ -803,14 +831,16 @@ fn story_lines(app: &App, r: &Reading, width: u16, now: DateTime<Utc>) -> Vec<Li
         if with_source {
             room -= source.len();
         }
-        let mut spans = vec![
-            Span::styled(head, subtle),
-            Span::styled(ellipsize(&story.title, room.max(1)), text),
-        ];
+        let pages = app.story_pages(story);
+        let mut line = Marked::default();
+        line.push(head, subtle);
+        let title = ellipsize(&story.title, room.max(1));
+        line.push_page(title, text, pages.enter, theme);
         if with_source {
-            spans.push(Span::styled(source, theme.faint()));
+            line.push("  ", subtle);
+            line.push_page(&story.source_domain, theme.faint(), pages.original, theme);
         }
-        lines.push(Line::from(spans));
+        lines.push(line);
     }
     lines
 }
@@ -824,14 +854,15 @@ fn context_lines(
     width: u16,
     available: bool,
     now: DateTime<Utc>,
-) -> Vec<Line<'static>> {
+) -> Vec<Marked> {
     let theme = &app.theme;
     let width = usize::from(width);
     let subtle = theme.subtle();
-    let heading = |text: &str| Line::styled(text.to_string(), Style::new().fg(theme.text).bold());
+    let text = Style::new().fg(theme.text);
+    let heading = |words: &str| Marked::from(Line::styled(words.to_string(), text.bold()));
     let context = &r.event_context;
     if !available {
-        return vec![Line::styled("SEC filings could not be read", subtle)];
+        return vec![Line::styled("SEC filings could not be read", subtle).into()];
     }
     let (Some(filings), Some(clusters)) = (context.filings_count, context.cluster_buys_count)
     else {
@@ -839,34 +870,34 @@ fn context_lines(
             Some("non_sec_symbol") => "Not an SEC filer",
             _ => "SEC filings are not known for this ticker",
         };
-        return vec![Line::styled(text, subtle)];
+        return vec![Line::styled(text, subtle).into()];
     };
     let mut lines = vec![heading("8-K and 6-K filings, 7 days")];
     if filings == 0 {
-        lines.push(Line::styled("none", subtle));
+        lines.push(Line::styled("none", subtle).into());
     }
     for filing in context.filings.iter().take(3) {
         let head = filing_head(app, filing);
         let title = filing.news_title.as_deref().unwrap_or_default();
         let room = width.saturating_sub(head.len() + 2);
-        lines.push(Line::from(vec![
-            Span::styled(head, subtle),
-            Span::styled(
-                format!("  {}", ellipsize(title, room.max(1))),
-                Style::new().fg(theme.text),
-            ),
-        ]));
+        // The filing itself, by its form or by its title where it has one.
+        let page = filing.sec_url.as_deref().and_then(web_page);
+        let mut line = Marked::default();
+        if title.is_empty() {
+            line.push_page(head, subtle, page, theme);
+        } else {
+            line.push(format!("{head}  "), subtle);
+            line.push_page(ellipsize(title, room.max(1)), text, page, theme);
+        }
+        lines.push(line);
     }
-    lines.push(Line::from(""));
+    lines.push(Marked::default());
     lines.push(heading("Insiders buying together, 30 days"));
     if clusters == 0 {
-        lines.push(Line::styled("none", subtle));
+        lines.push(Line::styled("none", subtle).into());
     }
     for cluster in context.cluster_buys.iter().take(2) {
-        lines.push(Line::styled(
-            cluster_text(cluster, now),
-            Style::new().fg(theme.text),
-        ));
+        lines.push(Line::styled(cluster_text(cluster, now), text).into());
     }
     lines
 }

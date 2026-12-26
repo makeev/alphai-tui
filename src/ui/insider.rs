@@ -20,7 +20,8 @@ use crate::insider_decision::{
 };
 use crate::keymap::Action;
 use crate::theme::Theme;
-use crate::ui::hits::{Button, Hits, ListKind, Scroll};
+use crate::ui::article;
+use crate::ui::hits::{Button, Hits, ListKind, Press, Scroll};
 use crate::ui::insider_chart::{self, Highlight};
 use crate::ui::keycap::{self, Pills, push_keycap, push_pill};
 use crate::ui::news::{feed_bottom_hint, is_fresh, render_gate, title_cell, title_width};
@@ -284,7 +285,12 @@ impl View for InsiderView {
             at_edge,
             &theme,
         ) {
-            block = block.title_bottom(hint);
+            block = block.title_bottom(hint.line.clone());
+            hint.record_title(
+                &mut app.hits,
+                list_area,
+                list_area.bottom().saturating_sub(1),
+            );
         }
 
         if bundle.articles.is_empty() {
@@ -375,34 +381,33 @@ impl View for InsiderView {
             .get(app.news_selected)
             .filter(|a| !a.original.uid.is_empty())
             .and_then(|a| event_extra(trades, &a.original.uid));
-        let selected = bundle.articles.get(app.news_selected);
+        let shown = bundle
+            .articles
+            .get(app.news_selected)
+            .map(|a| article::Card {
+                article: a,
+                symbol: &symbol,
+                earnings: None,
+                extra,
+                pages: app.article_pages(a),
+            });
         if let Some(card_area) = card_area {
             let mut scroll = app.card_scroll;
-            crate::ui::article::render_pane_with(
-                f,
-                card_area,
-                selected,
-                &symbol,
-                None,
-                extra,
-                &[("pgup/pgdn", "scroll"), ("v", "hide")],
-                &mut scroll,
-                &theme,
-            );
+            let hint = [
+                ("pgup/pgdn", "scroll", None),
+                ("v", "hide", Some(Press::Action(Action::Card))),
+            ];
+            let drawn = article::render_pane(f, card_area, shown, &hint, &mut scroll, &theme);
+            drawn.record(&mut app.hits);
             app.card_scroll = scroll;
             app.hits.scrolls.push((card_area, Scroll::Card));
         } else if detail.height > 0 {
-            crate::ui::article::render_pane_with(
-                f,
-                detail,
-                selected,
-                &symbol,
-                None,
-                extra,
-                &[("⏎", "open"), ("v", "card")],
-                &mut 0,
-                &theme,
-            );
+            let hint = [
+                ("⏎", "open", Some(Press::Action(Action::Open))),
+                ("v", "card", Some(Press::Action(Action::Card))),
+            ];
+            let drawn = article::render_pane(f, detail, shown, &hint, &mut 0, &theme);
+            drawn.record(&mut app.hits);
         }
     }
 }

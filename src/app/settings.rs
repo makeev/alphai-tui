@@ -86,34 +86,39 @@ pub enum SettingsRow {
 }
 
 impl SettingsRow {
-    /// The heading drawn above a row that starts a section.
-    pub fn section(self) -> Option<&'static str> {
+    /// The heading drawn above a row that starts a section, and the note
+    /// beside it saying what the section is for.
+    pub fn section(self) -> Option<(&'static str, &'static str)> {
         match self {
-            Self::SourceChoice => Some("Prices"),
-            Self::Key(field) if std::ptr::eq(field, first_key()) => Some("API keys"),
-            Self::NewsOpen => Some("News"),
-            Self::Borders => Some("Look"),
+            Self::Key(field) if field.config_name == ALPHAI_KEY_FIELD.config_name => {
+                Some(("AlphAI", "news, filings, earnings, calendar and radar"))
+            }
+            Self::SourceChoice => Some(("Prices", "")),
+            Self::Key(field) if first_source_key() == Some(field.config_name) => {
+                Some(("Other price sources", "optional, prices work without them"))
+            }
+            Self::NewsOpen => Some(("News", "")),
+            Self::Borders => Some(("Look", "")),
             _ => None,
         }
     }
 }
 
-fn first_key() -> &'static KeyField {
-    registry::SOURCES
-        .iter()
-        .flat_map(|s| s.key_fields)
-        .next()
-        .unwrap_or(&ALPHAI_KEY_FIELD)
+fn first_source_key() -> Option<&'static str> {
+    let mut keys = registry::SOURCES.iter().flat_map(|s| s.key_fields);
+    keys.next().map(|field| field.config_name)
 }
 
-/// Rows of the settings overlay, in sections: prices (source, pre and post
-/// market, interval), every registered source's key fields in registry
-/// order plus the app-level AlphAI key, news, look, Save. Derived from the
-/// registry, so a new source's key rows appear (and persist, and mask)
-/// with no settings-code changes.
+/// Rows of the settings overlay, in sections: the AlphAI key, the one most
+/// readers come here for; prices (source, pre and post market, interval);
+/// the keys of every other registered source in registry order, which
+/// nobody has to fill in; news, look, Save. Derived from the registry, so
+/// a new source's key rows appear (and persist, and mask) with no
+/// settings-code changes.
 pub fn settings_rows() -> &'static [SettingsRow] {
     static ROWS: LazyLock<Vec<SettingsRow>> = LazyLock::new(|| {
         let mut rows = vec![
+            SettingsRow::Key(&ALPHAI_KEY_FIELD),
             SettingsRow::SourceChoice,
             SettingsRow::ExtendedSource,
             SettingsRow::PollEvery,
@@ -124,7 +129,6 @@ pub fn settings_rows() -> &'static [SettingsRow] {
                 .flat_map(|s| s.key_fields)
                 .map(SettingsRow::Key),
         );
-        rows.push(SettingsRow::Key(&ALPHAI_KEY_FIELD));
         rows.push(SettingsRow::NewsOpen);
         rows.push(SettingsRow::NewsLayout);
         rows.push(SettingsRow::CollapseNews);

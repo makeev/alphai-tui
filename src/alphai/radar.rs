@@ -236,7 +236,11 @@ pub struct Tone {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Evidence {
     #[serde(default)]
+    pub uid: String,
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
+    pub url: String,
     #[serde(default)]
     pub source_domain: String,
     #[serde(default)]
@@ -269,6 +273,9 @@ pub struct Filing {
     pub filed_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub news_title: Option<String>,
+    /// The filing at the SEC.
+    #[serde(default)]
+    pub sec_url: Option<String>,
 }
 
 /// Several insiders of one company buying on the open market within days.

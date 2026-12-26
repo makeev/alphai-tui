@@ -39,7 +39,7 @@ fn deliver(app: &mut App, symbol: &str, rows: Vec<Article>, side: Option<alphai:
     });
 }
 
-fn crwv_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) {
+pub(super) fn crwv_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) {
     let (mut app, cmds) = empty_app_with_cmds(vec!["CRWV".into()]);
     app.frozen_now = Some(
         chrono::Utc

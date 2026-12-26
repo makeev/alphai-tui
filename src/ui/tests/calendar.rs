@@ -106,7 +106,7 @@ fn reply(app: &mut App, request: ReportRequest, items: Vec<ReportEvent>) {
         blocked: false,
     });
 }
-fn pick(app: &mut App, symbol: &str) {
+pub(super) fn pick(app: &mut App, symbol: &str) {
     let rows = agenda::agenda(app, now());
     let i = rows
         .iter()
@@ -117,7 +117,7 @@ fn pick(app: &mut App, symbol: &str) {
 fn key(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::from(code));
 }
-fn fixture() -> (App, tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) {
+pub(super) fn fixture() -> (App, tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) {
     let (mut app, cmds) = setup(vec!["NVDA".into(), "AVGO".into(), "HUM".into()]);
     load(
         &mut app,

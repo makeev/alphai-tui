@@ -12,6 +12,7 @@ mod settings;
 mod ticker_search;
 
 pub use feeds::{FeedBundle, FeedKind};
+pub(crate) use mouse::web_page;
 pub use settings::{SettingsRow, SettingsState, settings_rows};
 pub use ticker_search::TickerSearch;
 
@@ -346,28 +347,107 @@ impl SummaryLayout {
 }
 
 /// What the Split view opens on (`x` cycles it, `[ui] split_layout` starts
-/// it): the whole watchlist with each ticker's news beside its price, or
-/// the selected ticker's chart with the list under it.
+/// it): the chart, the news and the tickers side by side, the whole
+/// watchlist as a table with each ticker's news beside its price, or the
+/// selected ticker's chart with the list under it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SplitLayout {
+    /// Needs a wide terminal; on a narrower one it reads as `Overview`.
     #[default]
+    Desk,
     Overview,
     Chart,
 }
 
+/// The Split news strip has no cursor, so the wheel moves its first row.
+/// That row belongs to one feed: another ticker or scope starts at the top.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StripScroll {
+    feed: String,
+    first: usize,
+    /// The story on the first row. A refresh puts new ones over it, and the
+    /// reader stays with the one they were at.
+    uid: String,
+    /// The first row of the last page.
+    last: usize,
+    /// The wheel moved `first` since the frame `uid` comes from.
+    moved: bool,
+}
+
+impl StripScroll {
+    /// The row to draw first, when a page that starts at `last` shows the
+    /// feed to its end.
+    pub(crate) fn first(&self, feed: &str, articles: &[alphai::Article], last: usize) -> usize {
+        let first = if self.feed != feed {
+            0
+        } else if self.moved || self.first == 0 {
+            self.first
+        } else {
+            let here = |a: &alphai::Article| a.original.uid == self.uid;
+            match articles.get(self.first) {
+                Some(a) if here(a) => self.first,
+                _ => articles.iter().position(here).unwrap_or(0),
+            }
+        };
+        first.min(last)
+    }
+
+    /// What the strip has drawn.
+    pub(crate) fn drawn(
+        feed: String,
+        articles: &[alphai::Article],
+        first: usize,
+        last: usize,
+    ) -> Self {
+        Self {
+            feed,
+            first,
+            uid: articles
+                .get(first)
+                .map(|a| a.original.uid.clone())
+                .unwrap_or_default(),
+            last,
+            moved: false,
+        }
+    }
+
+    /// Moves by one story. False where there is nothing further that way.
+    pub(crate) fn step(&mut self, down: bool) -> bool {
+        if down && self.first < self.last {
+            self.first += 1;
+        } else if !down && self.first > 0 {
+            self.first -= 1;
+        } else {
+            return false;
+        }
+        self.moved = true;
+        true
+    }
+}
+
+/// The desk's top story and how far it is scrolled: another story opens at
+/// its own beginning.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TopStory {
+    pub uid: String,
+    pub scroll: u16,
+}
+
 impl SplitLayout {
-    pub const ALL: [Self; 2] = [Self::Overview, Self::Chart];
+    pub const ALL: [Self; 3] = [Self::Desk, Self::Overview, Self::Chart];
 
     pub fn next(self) -> Self {
         match self {
+            Self::Desk => Self::Overview,
             Self::Overview => Self::Chart,
-            Self::Chart => Self::Overview,
+            Self::Chart => Self::Desk,
         }
     }
 
     /// The name `[ui] split_layout` spells it with, and its pill.
     pub fn name(self) -> &'static str {
         match self {
+            Self::Desk => "desk",
             Self::Overview => "overview",
             Self::Chart => "chart",
         }
@@ -672,6 +752,15 @@ pub struct App {
     pub alphai_ttl: Duration,
     /// Scroll of the embedded card pane (News view); reset on selection moves.
     pub card_scroll: u16,
+    /// Where the Split news strip starts.
+    pub(crate) strip: StripScroll,
+    pub(crate) top_story: TopStory,
+    /// The first card of the desk's watchlist. Cards are not rows, so the
+    /// tables keep an offset of their own.
+    pub(crate) desk_first: usize,
+    /// Whether the last frame had room for the desk. Where it had none the
+    /// desk looks like the overview, and `x` skips the second of the two.
+    pub(crate) desk_fits: bool,
     pub news_table_state: TableState,
     pub article_overlay: ArticleOverlay,
     pub help: HelpOverlay,
@@ -705,6 +794,8 @@ pub struct App {
     /// screen always matches what the same name would give after a
     /// restart (explicit `[theme]` slots included).
     pub theme_name: &'static str,
+    /// The terminal's own colors, once it has told them.
+    canvas: Option<crate::theme::Canvas>,
     pub keymap: Keymap,
     source: SharedSource,
     /// The fetch window the poller re-reads each cycle. Public like the
@@ -822,6 +913,10 @@ impl App {
             earnings_scroll: 0,
             alphai_ttl: init.ui.alphai_ttl,
             card_scroll: 0,
+            strip: StripScroll::default(),
+            top_story: TopStory::default(),
+            desk_first: 0,
+            desk_fits: true,
             news_table_state: TableState::default(),
             positions: init.positions,
             portfolio_selected: 0,
@@ -835,6 +930,7 @@ impl App {
             config_path: init.config_path,
             theme: init.theme,
             theme_name: init.theme_name,
+            canvas: None,
             keymap: init.keymap,
             source: init.source,
             params: init.params,
@@ -1328,7 +1424,11 @@ impl App {
             // Summary: x picks the layout, f the order; the cursor walks the
             // tickers in the order on screen.
             Action::CycleLayout if self.view_id() == ui::ViewId::Split => {
-                self.split_layout = self.split_layout.next()
+                self.split_layout = self.split_layout.next();
+                if self.split_layout == SplitLayout::Overview && !self.desk_fits {
+                    // The desk was standing in as the overview already.
+                    self.split_layout = self.split_layout.next();
+                }
             }
             Action::CycleLayout if summary_view => self.summary_layout = self.summary_layout.next(),
             Action::CycleScope if summary_view => self.summary_order = self.summary_order.next(),
@@ -1971,11 +2071,22 @@ impl App {
     pub(crate) fn set_theme(&mut self, name: &'static str) {
         let panels = self.theme.panels;
         let mut warnings = Vec::new();
-        let (mut theme, name) =
-            Theme::resolve(self.config.theme.as_ref(), Some(name), &mut warnings);
+        let (mut theme, name) = Theme::resolve_on(
+            self.canvas,
+            self.config.theme.as_ref(),
+            Some(name),
+            &mut warnings,
+        );
         theme.panels = panels;
         self.theme = theme;
         self.theme_name = name;
+    }
+
+    /// The terminal said what its own colors are; the `default` preset
+    /// depends on them.
+    pub(crate) fn set_canvas(&mut self, canvas: crate::theme::Canvas) {
+        self.canvas = Some(canvas);
+        self.set_theme(self.theme_name);
     }
 
     /// The time the Calendar reads, for its rows, its cursor and what
@@ -2317,7 +2428,7 @@ fn sessions_matter(symbol: &str, interval: Interval) -> bool {
 /// alphai.io and original publishers can attribute the referral. Left as-is
 /// when the URL already carries a utm_source (never clobber the feed's own
 /// attribution); the fragment, if any, stays at the end where it belongs.
-fn with_utm(url: &str) -> String {
+pub(crate) fn with_utm(url: &str) -> String {
     if url.contains("utm_source=") {
         return url.to_string();
     }
@@ -2334,9 +2445,15 @@ fn with_utm(url: &str) -> String {
 
 /// Open a URL with the platform handler; failures are ignored (worst case the
 /// article just does not open — never crash the TUI over it). Tests that press
-/// an open key must not launch the real browser.
+/// an open key must not launch the real browser: there the page is noted down
+/// (`opened_urls`) instead.
 pub fn open_url(url: &str) {
-    if cfg!(test) || !(url.starts_with("https://") || url.starts_with("http://")) {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return;
+    }
+    #[cfg(test)]
+    OPENED.with_borrow_mut(|urls| urls.push(url.to_string()));
+    if cfg!(test) {
         return;
     }
     #[cfg(target_os = "macos")]
@@ -2355,6 +2472,18 @@ pub fn open_url(url: &str) {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
+}
+
+// Per thread, since every test runs on its own.
+#[cfg(test)]
+thread_local! {
+    static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The pages `open_url` would have opened since the last call.
+#[cfg(test)]
+pub(crate) fn opened_urls() -> Vec<String> {
+    OPENED.take()
 }
 
 #[cfg(test)]

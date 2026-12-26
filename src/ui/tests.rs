@@ -1,6 +1,7 @@
 mod alerts;
 mod calendar;
 mod design;
+mod desk;
 mod events;
 mod insider;
 mod keycaps;
@@ -4609,6 +4610,46 @@ fn settings_alphai_key_hint_when_missing() {
     );
 }
 
+/// Beside every key and choice the whole hint is on screen: the box is 76
+/// columns and a longer one would lose its end without a word.
+#[test]
+fn settings_hints_fit_the_box() {
+    use crate::source::registry::SOURCES;
+    let mut app = fake_app();
+    for stored in ["", "a-long-stored-key-1234"] {
+        for name in SOURCES.iter().flat_map(|s| s.key_fields) {
+            app.config
+                .keys
+                .insert(name.config_name.into(), stored.into());
+        }
+        app.config.keys.insert("alphai".into(), stored.into());
+        for source in SOURCES {
+            app.open_settings();
+            app.settings.source_choice = source.id.into();
+            let screen = render_sized(&mut app, 110, 60);
+            let (area, _) = app.hits.modal.expect("the box is open");
+            // "Optional" is about the sources not in use: the chosen one says
+            // when it cannot work without its key.
+            let missing = |f: &&crate::config::KeyField| std::env::var(f.env_var).is_err();
+            let needed = source.key_fields.iter().filter(missing).count();
+            let warned = screen.matches("needed for prices").count();
+            assert_eq!(
+                warned,
+                if stored.is_empty() { needed } else { 0 },
+                "{screen}"
+            );
+            for line in screen
+                .lines()
+                .skip(usize::from(area.y) + 1)
+                .take(usize::from(area.height) - 2)
+            {
+                let last = line.chars().nth(usize::from(area.right()) - 2);
+                assert!(matches!(last, Some(' ' | '─')), "{}: {line}", source.id);
+            }
+        }
+    }
+}
+
 #[test]
 fn settings_overlay_masks_keys() {
     let mut app = fake_app();
@@ -4621,9 +4662,23 @@ fn settings_overlay_masks_keys() {
     app.open_settings();
     let screen = render(&mut app);
     assert!(screen.contains("Settings"), "screen:\n{screen}");
-    for heading in ["Prices", "API keys", "News", "Look"] {
-        assert!(screen.contains(heading), "no {heading}:\n{screen}");
-    }
+    // The AlphAI key leads; the other keys come after prices and say they
+    // are optional.
+    let at = |text: &str| {
+        screen
+            .find(text)
+            .unwrap_or_else(|| panic!("no {text}:\n{screen}"))
+    };
+    let order = [
+        "AlphAI · news",
+        "AlphAI key",
+        "Prices",
+        "Other price sources · optional",
+        "Finnhub key",
+        "Enter opens",
+        "Look",
+    ];
+    assert!(order.windows(2).all(|w| at(w[0]) < at(w[1])), "{screen}");
     assert!(screen.contains("Pre/after hours"), "screen:\n{screen}");
     assert!(screen.contains("Alpaca secret"), "screen:\n{screen}");
     assert!(screen.contains("Enter opens"), "screen:\n{screen}");

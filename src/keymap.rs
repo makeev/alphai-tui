@@ -284,6 +284,15 @@ impl Keymap {
             .find_map(|(action, keys)| keys.contains(&combo).then_some(*action))
     }
 
+    /// The first key bound to an action, as the event pressing it sends.
+    pub fn key(&self, action: Action) -> Option<KeyEvent> {
+        self.bindings
+            .iter()
+            .find(|(a, _)| *a == action)
+            .and_then(|(_, keys)| keys.first())
+            .map(|k| KeyEvent::new(k.code, k.mods))
+    }
+
     /// Footer key text for a hint group: the first bound key per action.
     /// Non-alphanumeric glyphs concatenate ("↑↓"), anything else joins with
     /// a slash ("c/m/i"), matching the traditional footer shapes.

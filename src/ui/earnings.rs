@@ -21,8 +21,9 @@ use crate::alphai::{
 use crate::app::App;
 use crate::keymap::Action;
 use crate::theme::Theme;
-use crate::ui::hits::{Button, Scroll};
+use crate::ui::hits::{Button, Press, Scroll};
 use crate::ui::keycap;
+use crate::ui::marked::{self, Mark, Marked, SITE};
 use crate::ui::{Hint, View, ViewId, ellipsize, news};
 
 /// Room the verdict needs in the top border, right of the title.
@@ -159,6 +160,18 @@ impl View for EarningsView {
         if let Some(next) = next.clone().filter(|_| latest.is_some()) {
             block = block.title_bottom(Line::styled(next, theme.subtle()).right_aligned());
         }
+        // Where Enter goes, named on the frame so it stays while the read
+        // scrolls.
+        let mut site = Marked::default();
+        if let Some(url) = latest.and_then(EarningsRead::alphai_url) {
+            let used = next.as_deref().map_or(0, UnicodeWidthStr::width) + SITE.len() + 4;
+            if used <= usize::from(area.width) {
+                site.push(" ", theme.subtle());
+                site.push_marked(SITE, marked::link_style(&theme), Mark::Page(url));
+                site.push(" ", theme.subtle());
+                block = block.title_bottom(site.line.clone());
+            }
+        }
 
         let inner = block.inner(area);
         let ahead = app
@@ -176,12 +189,15 @@ impl View for EarningsView {
             Constraint::Length(strip_h),
         ])
         .areas(inner);
+        let mut notes = Vec::new();
         if let Some(banner) = banner {
-            f.render_widget(
-                Paragraph::new(ellipsize(&banner, banner_area.width as usize))
-                    .style(theme.subtle()),
-                banner_area,
-            );
+            let text = ellipsize(&banner, banner_area.width as usize);
+            let mut line = Marked::from(Line::from(text).style(theme.subtle()));
+            for key in ["r to retry", "r to open"] {
+                line.mark_name(key, Press::Action(Action::Refresh));
+            }
+            f.render_widget(&line.line, banner_area);
+            notes.push(line);
         }
         let lines = if app
             .earnings_target
@@ -189,14 +205,14 @@ impl View for EarningsView {
             .is_some_and(|t| t.event.report_read.is_some())
             && latest.is_none()
         {
-            vec![
-                Line::from(if app.is_loading(&key) {
-                    "Loading the selected calendar read…"
-                } else {
-                    "Selected calendar read unavailable · r to retry"
-                })
-                .style(theme.subtle()),
-            ]
+            let text = if app.is_loading(&key) {
+                "Loading the selected calendar read…"
+            } else {
+                "Selected calendar read unavailable · r to retry"
+            };
+            let mut line = Marked::from(Line::from(text).style(theme.subtle()));
+            line.mark_name("r to retry", Press::Action(Action::Refresh));
+            vec![line]
         } else if app.earnings_target.is_some()
             && let Some(read) = latest
         {
@@ -218,8 +234,12 @@ impl View for EarningsView {
         };
         let max_scroll = lines.len().saturating_sub(body.height as usize);
         app.earnings_scroll = app.earnings_scroll.min(max_scroll as u16);
-        f.render_widget(Paragraph::new(lines).scroll((app.earnings_scroll, 0)), body);
+        let text: Vec<Line> = lines.iter().map(|l| l.line.clone()).collect();
+        f.render_widget(Paragraph::new(text).scroll((app.earnings_scroll, 0)), body);
         app.hits.scrolls.push((body, Scroll::Earnings));
+        marked::record_lines(&mut app.hits, &notes, banner_area, 0);
+        marked::record_lines(&mut app.hits, &lines, body, app.earnings_scroll);
+        site.record_title(&mut app.hits, area, area.bottom().saturating_sub(1));
         if let Some(text) = ahead {
             let room = strip.width.saturating_sub(6) as usize;
             f.render_widget(
@@ -263,9 +283,9 @@ fn body_lines(
     theme: &Theme,
     next: Option<&str>,
     also: &[String],
-) -> Vec<Line<'static>> {
+) -> Vec<Marked> {
     if data.unknown {
-        return vec![
+        let lines = [
             Line::from(""),
             Line::from(format!("  AlphAI has no earnings coverage for {symbol}.")).bold(),
             Line::from(""),
@@ -273,6 +293,7 @@ fn body_lines(
                 .style(theme.subtle()),
             Line::from("  for listed companies only.").style(theme.subtle()),
         ];
+        return lines.map(Marked::from).into();
     }
     let Some(read) = data.latest() else {
         let mut lines = vec![
@@ -292,21 +313,19 @@ fn body_lines(
             None => Line::from("  No next report date is available in the current calendar.")
                 .style(theme.subtle()),
         });
-        return lines;
+        return lines.into_iter().map(Marked::from).collect();
     };
 
     let mut lines = read_lines(read, symbol, width, theme, also);
     let older = &data.reports[1..];
     for read in older.iter().take(HISTORY_CAP) {
-        lines.push(Line::from(""));
+        lines.push(Marked::default());
         lines.extend(short_read_lines(read, width, theme));
     }
     if older.len() > HISTORY_CAP {
-        lines.push(Line::from(""));
-        lines.push(
-            Line::from(format!("  +{} older reads", older.len() - HISTORY_CAP))
-                .style(theme.subtle()),
-        );
+        let more = format!("  +{} older reads", older.len() - HISTORY_CAP);
+        lines.push(Marked::default());
+        lines.push(Line::from(more).style(theme.subtle()).into());
     }
     lines
 }
@@ -322,19 +341,41 @@ fn release_also(app: &App, read: &EarningsRead) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// One read, in full; `also` lists what else its release announced.
+/// One read, in full; `also` lists what else its release announced. The
+/// headline opens the read's page, like Enter.
 fn read_lines(
     read: &EarningsRead,
     symbol: &str,
     width: usize,
     theme: &Theme,
     also: &[String],
+) -> Vec<Marked> {
+    let url = read.alphai_url();
+    let headline = wrap(&read.report().headline, width, "  ", None);
+    let mut lines = vec![meta_line(read, symbol, width, theme).into()];
+    lines.extend(headline.into_iter().map(|row| match &url {
+        Some(url) => {
+            let text = row.to_string();
+            let mut line = Marked::from(Line::from("  "));
+            let page = Mark::Page(url.clone());
+            line.push_marked(text.trim_start(), marked::link_style(theme), page);
+            line
+        }
+        None => row.into(),
+    }));
+    let analysis = analysis_lines(read, width, theme, also);
+    lines.extend(analysis.into_iter().map(Marked::from));
+    lines
+}
+
+fn analysis_lines(
+    read: &EarningsRead,
+    width: usize,
+    theme: &Theme,
+    also: &[String],
 ) -> Vec<Line<'static>> {
     let r = read.report();
-    let mut lines = vec![meta_line(read, symbol, width, theme)];
-    if !r.headline.is_empty() {
-        lines.extend(wrap(&r.headline, width, "  ", None));
-    }
+    let mut lines = Vec::new();
     if !r.verdict_reason.is_empty() {
         lines.push(Line::from(""));
         lines.extend(wrap(&r.verdict_reason, width, "  ", None));
@@ -473,13 +514,13 @@ fn read_lines(
 }
 
 /// An older quarter: enough to compare against the one above it.
-fn short_read_lines(read: &EarningsRead, width: usize, theme: &Theme) -> Vec<Line<'static>> {
+fn short_read_lines(read: &EarningsRead, width: usize, theme: &Theme) -> Vec<Marked> {
     let r = read.report();
     let filed = read
         .filed()
         .map(|t| t.with_timezone(&Local).format("%-d %b %Y").to_string())
         .unwrap_or_default();
-    let mut lines = vec![Line::from(vec![
+    let mut head = Marked::from(Line::from(vec![
         Span::styled(
             format!(" {} ", period_of(read)),
             Style::new()
@@ -487,7 +528,12 @@ fn short_read_lines(read: &EarningsRead, width: usize, theme: &Theme) -> Vec<Lin
                 .add_modifier(Modifier::BOLD | Modifier::REVERSED),
         ),
         Span::styled(format!(" {} {filed}", read.form()), theme.subtle()),
-    ])];
+    ]));
+    if let Some(url) = read.alphai_url() {
+        head.push(" · ", theme.subtle());
+        head.push_marked(SITE, marked::link_style(theme), Mark::Page(url));
+    }
+    let mut lines = Vec::new();
     if !r.verdict.is_empty() {
         lines.push(Line::from(vec![
             Span::from("  "),
@@ -497,9 +543,10 @@ fn short_read_lines(read: &EarningsRead, width: usize, theme: &Theme) -> Vec<Lin
     if !r.verdict_reason.is_empty() {
         lines.extend(wrap(&r.verdict_reason, width, "  ", Some(theme.subtle())));
     }
-    let head: Vec<KeyMetric> = r.key_metrics.iter().take(LIST_CAP).cloned().collect();
-    lines.extend(metric_lines(&head, width, theme));
-    lines
+    let metrics: Vec<KeyMetric> = r.key_metrics.iter().take(LIST_CAP).cloned().collect();
+    lines.extend(metric_lines(&metrics, width, theme));
+    let rest = lines.into_iter().map(Marked::from);
+    std::iter::once(head).chain(rest).collect()
 }
 
 /// The period the read covers: the read row states it, the analysis repeats

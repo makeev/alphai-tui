@@ -11,8 +11,9 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::App;
 use crate::keymap::{ACTIONS, Action, action_name};
-use crate::ui::hits::Modal;
-use crate::ui::{centered, pad_right, wrap_text};
+use crate::ui::hits::{Modal, Press};
+use crate::ui::marked::hint_line;
+use crate::ui::{centered, keycap, pad_right, wrap_text};
 
 /// One line of the table. The coverage test walks `ACTIONS` against this
 /// table, so a new action cannot ship without a help row.
@@ -99,7 +100,9 @@ pub fn render(f: &mut Frame, app: &mut App) {
     let area = centered(f.area(), box_width + 2, height.saturating_add(2));
     let max_scroll = height.saturating_sub(area.height.saturating_sub(2));
     app.help.scroll = app.help.scroll.min(max_scroll);
-    let mut footer = String::from(" esc close ");
+    let plate = keycap::key_style(&app.theme);
+    let mut footer = hint_line(&[("esc", "close", Some(Press::ESC))], plate, &app.theme);
+    footer.push(" ", app.theme.subtle());
     if max_scroll > 0 {
         for (actions, label) in [
             ([Action::Up, Action::Down], "scroll"),
@@ -107,8 +110,8 @@ pub fn render(f: &mut Frame, app: &mut App) {
         ] {
             let keys = app.keymap.labels(&actions);
             let hint = format!("· {keys} {label} ");
-            if !keys.is_empty() && footer.width() + hint.width() <= usize::from(box_width) {
-                footer.push_str(&hint);
+            if !keys.is_empty() && footer.line.width() + hint.width() <= usize::from(box_width) {
+                footer.push(hint, app.theme.subtle());
             }
         }
     }
@@ -129,7 +132,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 .style(app.theme.subtle())
                 .right_aligned(),
         )
-        .title_bottom(Line::from(footer).style(app.theme.subtle()))
+        .title_bottom(footer.line.clone())
         .border_style(Style::new().fg(app.theme.accent));
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -140,7 +143,8 @@ pub fn render(f: &mut Frame, app: &mut App) {
             Rect::new(x, inner.y, width, inner.height),
         );
     }
-    app.hits.modal = Some((area, Modal::Help));
+    app.hits.overlay(area, Modal::Help);
+    footer.record_title(&mut app.hits, area, area.bottom().saturating_sub(1));
 }
 
 fn column(

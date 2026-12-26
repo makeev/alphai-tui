@@ -217,17 +217,15 @@ fn a_market_filing_names_its_company_before_the_trade_and_ai_analysis() {
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal
         .draw(|f| {
-            ui::article::render_pane_with(
-                f,
-                f.area(),
-                Some(&a),
-                "AAPL",
-                None,
-                Some("stake -1.9% · 16 tranches".into()),
-                &[],
-                &mut 0,
-                &Theme::default(),
-            )
+            let card = ui::article::Card {
+                article: &a,
+                symbol: "AAPL",
+                earnings: None,
+                extra: Some("stake -1.9% · 16 tranches".into()),
+                pages: Default::default(),
+            };
+            let theme = Theme::default();
+            let _ = ui::article::render_pane(f, f.area(), Some(card), &[], &mut 0, &theme);
         })
         .unwrap();
     let buf = terminal.backend().buffer();

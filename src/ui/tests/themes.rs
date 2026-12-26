@@ -133,3 +133,31 @@ fn explicit_canvas_overrides_apply_to_chrome_panels_and_overlays() {
     assert_eq!(input.symbol(), "N");
     assert_eq!((input.fg, input.bg), (fg, bg));
 }
+
+/// The colors arrive while the app is running. They change the preset that
+/// depends on them, keep the slots the config spells out, and are still
+/// there when the cycle key comes back round.
+#[test]
+fn the_terminals_colors_reach_the_default_preset_only() {
+    let paper = crate::theme::Canvas {
+        text: (0x24, 0x29, 0x2e),
+        background: (0xff, 0xff, 0xff),
+        truecolor: true,
+    };
+    let mut app = fake_app();
+    let slots = [("up".to_string(), "blue".to_string())];
+    app.config.theme = Some(slots.into_iter().collect());
+    app.set_theme("default");
+    let dark = app.theme;
+    app.set_canvas(paper);
+    let light = app.theme;
+    assert_ne!(light.pre_market_bg, dark.pre_market_bg);
+    assert_eq!(light.up, ratatui::style::Color::Blue);
+    assert_eq!(light.panels, dark.panels);
+    app.set_theme("dracula");
+    let dracula = app.theme;
+    app.set_canvas(paper);
+    assert_eq!((app.theme, app.theme_name), (dracula, "dracula"));
+    app.set_theme("default");
+    assert_eq!(app.theme, light);
+}

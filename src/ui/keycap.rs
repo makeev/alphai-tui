@@ -203,15 +203,6 @@ pub fn filled_style(theme: &Theme) -> Style {
     Style::new().fg(theme.accent_text).bg(theme.accent)
 }
 
-/// Key hints in a title: each key on its plate, its word after it.
-pub fn push_hints(spans: &mut Vec<Span<'static>>, hints: &[(&str, &str)], theme: &Theme) {
-    let mut none = Pills::new();
-    for (key, word) in hints {
-        push_cap(spans, &mut none, key, None, theme);
-        spans.push(Span::styled(format!(" {word} "), theme.subtle()));
-    }
-}
-
 /// The first pair of title forms (left, and an optional right-aligned one)
 /// that fits side by side on a panel `width` wide, a cell apart.
 pub fn fit(

@@ -3,8 +3,10 @@
 //! `[theme] preset` swaps in a named palette (see `presets`), and the
 //! `[theme]` slots override whatever the preset set.
 
+mod light;
 mod presets;
 
+pub use light::Canvas;
 pub use presets::{DEFAULT_PRESET, PRESETS, cli_theme_help, step_preset};
 
 use std::collections::BTreeMap;
@@ -132,7 +134,9 @@ pub struct Theme {
 impl Theme {
     /// The look the app had before theming existed, and the `default`
     /// preset. The only palette written in ANSI names rather than hex, so
-    /// it follows whatever colors the terminal itself is set to.
+    /// it follows whatever colors the terminal itself is set to. Its few
+    /// fixed shades assume a dark one; `light` has the same preset for a
+    /// terminal that says it is not.
     pub const DEFAULT: Self = Self {
         accent: Color::Cyan,
         accent_text: Color::Black,
@@ -188,6 +192,16 @@ impl Theme {
         preset: Option<&str>,
         warnings: &mut Vec<String>,
     ) -> (Self, &'static str) {
+        Self::resolve_on(None, raw, preset, warnings)
+    }
+
+    /// `resolve` for a terminal whose own colors are known, if they are.
+    pub fn resolve_on(
+        canvas: Option<Canvas>,
+        raw: Option<&BTreeMap<String, String>>,
+        preset: Option<&str>,
+        warnings: &mut Vec<String>,
+    ) -> (Self, &'static str) {
         let name = match preset {
             Some(name) => Self::preset_name(name, "--theme", warnings),
             None => match raw.and_then(|raw| raw.get("preset")) {
@@ -195,7 +209,7 @@ impl Theme {
                 None => DEFAULT_PRESET,
             },
         };
-        (Self::from_config(raw, name, warnings), name)
+        (Self::from_config(canvas, raw, name, warnings), name)
     }
 
     /// A preset name as the table spells it; unknown names warn and fall
@@ -213,11 +227,14 @@ impl Theme {
 
     /// The named preset with the table's own slots applied over it.
     fn from_config(
+        canvas: Option<Canvas>,
         raw: Option<&BTreeMap<String, String>>,
         preset: &str,
         warnings: &mut Vec<String>,
     ) -> Self {
-        let mut theme = presets::find(preset).unwrap_or(Self::DEFAULT);
+        let mut theme = presets::find(preset)
+            .filter(|_| preset != DEFAULT_PRESET)
+            .unwrap_or_else(|| light::default_theme(canvas));
         let Some(raw) = raw else { return theme };
         for (slot, value) in raw {
             let target = match slot.as_str() {
@@ -355,12 +372,18 @@ impl Theme {
     /// The plate a key sits on, over a cell whose background is `under`:
     /// 15% of the way to the body text, softer than the cursor row (22%),
     /// so a key reads as a key without competing with the selected row.
-    /// The ANSI theme, whose colors are the terminal's, inverts instead.
+    /// The ANSI theme, whose colors are the terminal's, inverts instead,
+    /// unless it knows the shades to mix a plate from (a light terminal).
     pub fn plate(&self, under: Color) -> Style {
         let bold = Style::new().fg(self.text).add_modifier(Modifier::BOLD);
         match (under, self.text) {
             (Color::Rgb(..), Color::Rgb(..)) => bold.bg(presets::mix(under, self.text, 15)),
-            _ => self.selected().patch(bold),
+            _ => match (self.surface, self.subtle) {
+                (Color::Rgb(..), Color::Rgb(..)) => {
+                    bold.bg(presets::mix(self.surface, self.subtle, 14))
+                }
+                _ => self.selected().patch(bold),
+            },
         }
     }
 

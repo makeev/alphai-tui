@@ -4,11 +4,13 @@
 //! tree to ask "what is under this cell". Instead every view records, while
 //! it draws, the regions a click or the wheel can act on: the header pills,
 //! the rail's peer tickers, the rows of each list with the index of the
-//! first drawn row, the text panes that scroll, the Summary cards and the
-//! modal on top, if any. `App::handle_mouse` reads the record of the frame
-//! on screen; `ui::draw` starts every frame from an empty one, so a region
-//! that was not drawn cannot be hit.
+//! first drawn row, the text panes that scroll, the Summary cards, the web
+//! pages and keys named in the text and the modal on top, if any.
+//! `App::handle_mouse` reads the record of the frame on screen; `ui::draw`
+//! starts every frame from an empty one, so a region that was not drawn
+//! cannot be hit.
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Position, Rect};
 
 /// A list of rows one cell tall, hit by row index.
@@ -40,6 +42,8 @@ pub enum ListKind {
 pub enum Scroll {
     /// The article card pane beside or under a feed (`card_scroll`).
     Card,
+    /// The top story on the Split desk (`top_story`).
+    TopStory,
     /// The earnings read (`earnings_scroll`).
     Earnings,
 }
@@ -103,6 +107,55 @@ impl Button {
     }
 }
 
+/// A key named in running text (a hint line, a status line, a pane's
+/// title) rather than on a title pill. Kept apart from `Button`: the footer
+/// drops every hint whose key a button already shows, and a word in a card
+/// is no reason to lose the footer's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// A fixed key of the overlay that drew it.
+    Key(KeyEvent),
+    /// Whatever is bound to this action, in the overlay or in the view.
+    Action(crate::keymap::Action),
+    /// The next page of the feed on screen: what `↓` on its last row does.
+    Older,
+    /// The digit of this view.
+    View(usize),
+}
+
+impl Press {
+    pub const ENTER: Self = Self::key(KeyCode::Enter);
+    pub const ESC: Self = Self::key(KeyCode::Esc);
+    pub const CLEAR: Self = Self::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+
+    pub const fn key(code: KeyCode) -> Self {
+        Self::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+}
+
+/// What a click on a marked word does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// Opens this page.
+    Page(String),
+    /// Presses this key.
+    Key(Press),
+}
+
+/// Something named in the text a click acts on, and the overlay it was
+/// drawn in: an overlay takes every click, so nothing of the view under it
+/// may answer one, even on a frame drawn before the overlay opened.
+#[derive(Clone, Debug)]
+pub struct TextHit<T> {
+    pub area: Rect,
+    pub on: Option<Modal>,
+    pub target: T,
+}
+
+/// A part of a Settings row: the row's index in `settings_rows`, and the
+/// key a click there sends once the cursor is on the row, if any.
+pub type SettingHit = (usize, Option<KeyCode>);
+
 /// The overlay on top of the view, when one is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Modal {
@@ -139,6 +192,13 @@ pub struct Hits {
     /// Agenda index of each row the Calendar table drew, in table order;
     /// `None` for a separator row.
     pub calendar_rows: Vec<Option<usize>>,
+    /// The web pages named on screen, resolved while drawing: a feed that
+    /// refetches between the frame and the click must not swap the page.
+    pub links: Vec<TextHit<String>>,
+    /// The keys named in hint lines, status lines and pane titles.
+    pub keys: Vec<TextHit<Press>>,
+    /// The Settings rows on screen, whole rows first and their parts after.
+    pub settings: Vec<(Rect, SettingHit)>,
     /// The open overlay's box: a click outside a reading overlay closes it.
     pub modal: Option<(Rect, Modal)>,
     pub alert_banner: Option<Rect>,
@@ -151,6 +211,30 @@ impl Hits {
         if !area.is_empty() {
             self.lists.push(ListHit { area, first, kind });
         }
+    }
+
+    /// Records an overlay's box on `area`. The footer's hints for it are
+    /// already recorded; the ones the box covers go.
+    pub fn overlay(&mut self, area: Rect, modal: Modal) {
+        self.keys.retain(|k| !k.area.intersects(area));
+        self.modal = Some((area, modal));
+    }
+
+    /// Records a marked word on `area`, drawn by `on` (the view, or an
+    /// overlay).
+    pub fn text(&mut self, on: Option<Modal>, area: Rect, mark: Mark) {
+        if area.is_empty() {
+            return;
+        }
+        match mark {
+            Mark::Page(target) => self.links.push(TextHit { area, on, target }),
+            Mark::Key(target) => self.keys.push(TextHit { area, on, target }),
+        }
+    }
+
+    /// The overlay a region recorded now belongs to: the one drawn last.
+    pub fn drawn_on(&self) -> Option<Modal> {
+        self.modal.map(|(_, modal)| modal)
     }
 
     /// The rows of a framed table: inside the frame, below `header` rows.
@@ -195,6 +279,20 @@ impl Hits {
         at(&self.buttons, pos)
     }
 
+    /// The web page named under `pos` by `on` (the view, or an overlay).
+    pub fn link_at(&self, pos: Position, on: Option<Modal>) -> Option<&str> {
+        text_at(&self.links, pos, on).map(String::as_str)
+    }
+
+    /// The key named under `pos` by `on` (the view, or an overlay).
+    pub fn key_at(&self, pos: Position, on: Option<Modal>) -> Option<Press> {
+        text_at(&self.keys, pos, on).copied()
+    }
+
+    pub fn setting_at(&self, pos: Position) -> Option<SettingHit> {
+        at(&self.settings, pos)
+    }
+
     /// Whether `pos` is outside the open overlay's box. False with no
     /// overlay recorded: nothing to be outside of.
     pub fn outside_modal(&self, pos: Position) -> bool {
@@ -211,9 +309,40 @@ fn at<T: Copy>(items: &[(Rect, T)], pos: Position) -> Option<T> {
         .map(|(_, item)| *item)
 }
 
+fn text_at<T>(items: &[TextHit<T>], pos: Position, on: Option<Modal>) -> Option<&T> {
+    items
+        .iter()
+        .rev()
+        .find(|hit| hit.on == on && hit.area.contains(pos))
+        .map(|hit| &hit.target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_hit_answers_only_for_the_surface_that_drew_it() {
+        let mut hits = Hits::default();
+        let row = |y| Rect::new(0, y, 10, 1);
+        let page = |url: &str| Mark::Page(url.to_string());
+        let pos = Position::new(3, 3);
+        let help = Some(Modal::Help);
+        hits.text(None, row(3), page("view"));
+        for y in [3, 9] {
+            hits.text(help, row(y), Mark::Key(Press::ESC));
+        }
+        hits.text(None, Rect::new(3, 3, 0, 1), page("nothing drawn"));
+        assert_eq!(hits.link_at(pos, None), Some("view"));
+        assert_eq!(hits.link_at(pos, help), None);
+        // The box covers the footer hint on row 3 and leaves the one below.
+        hits.overlay(Rect::new(0, 0, 20, 5), Modal::Help);
+        assert_eq!(hits.key_at(pos, help), None);
+        assert_eq!(hits.key_at(Position::new(3, 9), help), Some(Press::ESC));
+        hits.text(hits.drawn_on(), row(3), page("box"));
+        assert_eq!(hits.link_at(pos, help), Some("box"));
+        assert_eq!(hits.link_at(pos, None), Some("view"));
+    }
 
     #[test]
     fn rows_map_through_the_first_drawn_index_and_past_the_end() {

@@ -31,7 +31,7 @@ fn arrive(app: &mut App, scope: RadarScope, data: Snapshot) {
 }
 
 /// AAPL and MSFT watched, the fixture as the market's reading.
-fn radar_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) {
+pub(super) fn radar_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) {
     let (mut app, cmds) = empty_app_with_cmds(vec!["AAPL".into(), "MSFT".into()]);
     app.data = fake_app().data;
     app.frozen_now = reading().as_of;
@@ -236,7 +236,6 @@ fn the_mouse_picks_rows_and_pills() {
     let click = MouseEventKind::Down(MouseButton::Left);
     assert!(mouse(&mut app, click, list.x + 3, list.y));
     assert_eq!(app.focused_symbol(), "TSLA");
-    assert!(!mouse(&mut app, click, list.x + 3, list.y), "already there");
     assert!(mouse(
         &mut app,
         MouseEventKind::ScrollDown,

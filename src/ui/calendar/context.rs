@@ -13,6 +13,8 @@ use crate::alphai;
 use crate::app::App;
 use crate::keymap::Action;
 use crate::market;
+use crate::ui::hits::Press;
+use crate::ui::marked::{self, Mark, Marked, record_lines};
 use crate::ui::{time_axis, wrap_text};
 
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -152,7 +154,7 @@ fn summaries(app: &App, rows: &[AgendaRow], now: DateTime<Utc>, width: u16) -> V
     lines
 }
 
-fn details(row: &AgendaRow, app: &App, width: u16) -> Vec<Line<'static>> {
+fn details(row: &AgendaRow, app: &App, width: u16) -> Vec<Marked> {
     if row.report.is_some() {
         return report_details(row, app, width, false);
     }
@@ -200,31 +202,40 @@ fn details(row: &AgendaRow, app: &App, width: u16) -> Vec<Line<'static>> {
     if row.projections {
         facts.push("projections".into());
     }
-    let (fetched, source) = match &row.kind {
+    // Enter opens the source of a macro release and the Earnings view of a
+    // report: the words naming either take a click.
+    let page = match super::row_target(row) {
+        super::OpenTarget::Url(url) => Some(Mark::Page(url)),
+        _ => None,
+    };
+    let (fetched, source, named) = match &row.kind {
         Kind::Macro { source_url } => {
             let host = source_url
                 .as_deref()
                 .and_then(|url| reqwest::Url::parse(url.trim()).ok())
                 .filter(|url| matches!(url.scheme(), "http" | "https"))
                 .and_then(|url| url.host_str().map(str::to_owned));
-            (
-                app.calendar.as_ref().map(|slot| slot.fetched),
-                host.map_or_else(
-                    || "source unavailable".into(),
-                    |host| format!("source: {host}"),
-                ),
-            )
+            let source = host.as_ref().map_or_else(
+                || "source unavailable".into(),
+                |host| format!("source: {host}"),
+            );
+            let fetched = app.calendar.as_ref().map(|slot| slot.fetched);
+            (fetched, source, host.zip(page.clone()))
         }
         Kind::Report { symbol } => {
             let open = app.keymap.action_labels(Action::Open);
-            (
-                app.earnings.get(symbol).map(|slot| slot.fetched),
-                if open.is_empty() {
-                    "source: AlphAI".into()
-                } else {
-                    format!("source: AlphAI · {open} Earnings")
-                },
-            )
+            let fetched = app.earnings.get(symbol).map(|slot| slot.fetched);
+            if open.is_empty() {
+                (fetched, "source: AlphAI".into(), None)
+            } else {
+                let key = format!("{open} Earnings");
+                let press = Mark::Key(Press::Action(Action::Open));
+                (
+                    fetched,
+                    format!("source: AlphAI · {key}"),
+                    Some((key, press)),
+                )
+            }
         }
     };
     let freshness = fetched.map_or_else(
@@ -237,17 +248,32 @@ fn details(row: &AgendaRow, app: &App, width: u16) -> Vec<Line<'static>> {
             )
         },
     );
-    let mut lines = wrap_text(&row.title, width, Style::new().fg(app.theme.accent).bold());
-    lines.extend(wrap_text(&facts.join(" · "), width, app.theme.subtle()));
-    lines.extend(wrap_text(
-        &format!("{freshness} · {source}"),
-        width,
-        if row.cached {
-            Style::new().fg(app.theme.warn)
-        } else {
-            app.theme.subtle()
-        },
-    ));
+    let theme = &app.theme;
+    let title = Style::new().fg(theme.accent).bold();
+    let style = if row.cached {
+        Style::new().fg(theme.warn)
+    } else {
+        theme.subtle()
+    };
+    let mut lines: Vec<Marked> = wrap_text(&row.title, width, title)
+        .into_iter()
+        .map(|line| match &page {
+            Some(page) => {
+                let mut out = Marked::default();
+                let link = marked::link_style(theme).bold();
+                out.push_marked(line.to_string(), link, page.clone());
+                out
+            }
+            None => line.into(),
+        })
+        .collect();
+    let facts = wrap_text(&facts.join(" · "), width, theme.subtle());
+    lines.extend(facts.into_iter().map(Marked::from));
+    let origin = wrap_text(&format!("{freshness} · {source}"), width, style);
+    lines.extend(origin.into_iter().map(|line| match &named {
+        Some((name, mark)) => Marked::naming(&line.to_string(), style, name, mark.clone(), theme),
+        None => line.into(),
+    }));
     lines
 }
 
@@ -256,7 +282,7 @@ fn details(row: &AgendaRow, app: &App, width: u16) -> Vec<Line<'static>> {
 pub(super) fn render(
     f: &mut Frame,
     mut area: Rect,
-    app: &App,
+    app: &mut App,
     rows: &[AgendaRow],
     selected: Option<usize>,
     now: DateTime<Utc>,
@@ -283,16 +309,16 @@ pub(super) fn render(
                     ..detail
                 },
             );
-            f.render_widget(
-                Paragraph::new(lines),
-                Rect::new(detail.x, detail.y + 1, detail.width, detail.height - 1),
-            );
+            let body = Rect::new(detail.x, detail.y + 1, detail.width, detail.height - 1);
+            let text: Vec<Line> = lines.iter().map(|l| l.line.clone()).collect();
+            f.render_widget(Paragraph::new(text), body);
+            record_lines(&mut app.hits, &lines, body, 0);
         }
     }
     area
 }
 
-fn report_details(row: &AgendaRow, app: &App, width: u16, full: bool) -> Vec<Line<'static>> {
+fn report_details(row: &AgendaRow, app: &App, width: u16, full: bool) -> Vec<Marked> {
     let event = row.report.as_ref().unwrap();
     let mut facts = vec![format!(
         "{}{}",
@@ -371,10 +397,12 @@ fn report_details(row: &AgendaRow, app: &App, width: u16, full: bool) -> Vec<Lin
         facts
             .into_iter()
             .flat_map(|s| wrap_text(&s, width, app.theme.subtle()))
+            .map(Marked::from)
             .collect()
     } else {
         facts.truncate(5);
-        let more = format!(" · {} more", app.keymap.action_labels(Action::Card));
+        let key = format!("{} more", app.keymap.action_labels(Action::Card));
+        let more = format!(" · {key}");
         if let Some(last) = facts.last_mut() {
             *last = format!(
                 "{}{}",
@@ -384,12 +412,19 @@ fn report_details(row: &AgendaRow, app: &App, width: u16, full: bool) -> Vec<Lin
         }
         facts
             .into_iter()
-            .map(|s| Line::from(super::fit(&s, width)).style(app.theme.subtle()))
+            .map(|s| {
+                let style = app.theme.subtle();
+                if !s.ends_with(&more) {
+                    return Line::from(super::fit(&s, width)).style(style).into();
+                }
+                let press = Mark::Key(Press::Action(Action::Card));
+                Marked::naming(&super::fit(&s, width), style, &key, press, &app.theme)
+            })
             .collect()
     }
 }
 
-pub(super) fn full_details(row: &AgendaRow, app: &App, width: u16) -> Vec<Line<'static>> {
+pub(super) fn full_details(row: &AgendaRow, app: &App, width: u16) -> Vec<Marked> {
     if row.report.is_some() {
         report_details(row, app, width, true)
     } else {

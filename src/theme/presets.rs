@@ -352,7 +352,8 @@ pub fn cli_theme_help() -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use super::super::light::contrast;
     use super::*;
 
     /// Slot by slot, by destructuring: the compiler makes this fail to
@@ -444,26 +445,6 @@ mod tests {
         }
     }
 
-    /// WCAG contrast ratio of two sRGB colors.
-    fn contrast(a: Color, b: Color) -> f64 {
-        fn lum(c: Color) -> f64 {
-            let Color::Rgb(r, g, b) = c else {
-                panic!("{c:?} is not rgb")
-            };
-            let ch = |v: u8| {
-                let v = f64::from(v) / 255.0;
-                if v <= 0.03928 {
-                    v / 12.92
-                } else {
-                    ((v + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
-        }
-        let (x, y) = (lum(a), lum(b));
-        (x.max(y) + 0.05) / (x.min(y) + 0.05)
-    }
-
     /// The text tiers exist so metadata stays legible: secondary text
     /// must clear WCAG AA for body text on the palette's own background
     /// and on the panel surface, and faint text must still clear the bar
@@ -491,7 +472,7 @@ mod tests {
 
     /// CIE76 distance of two sRGB colors: under ~3 the eye takes them for
     /// one color.
-    fn delta_e(a: Color, b: Color) -> f64 {
+    pub(in crate::theme) fn delta_e(a: Color, b: Color) -> f64 {
         fn lab(c: Color) -> [f64; 3] {
             let Color::Rgb(r, g, b) = c else {
                 panic!("{c:?} is not rgb")
