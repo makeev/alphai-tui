@@ -109,12 +109,12 @@ pub struct Totals {
 
 impl Totals {
     pub fn pnl_pct(&self) -> Option<f64> {
-        (self.gross_cost > 0.0).then(|| self.pnl / self.gross_cost * 100.0)
+        (self.gross_cost > 0.0).then_some(self.pnl / self.gross_cost * 100.0)
     }
 
     pub fn day_pnl_pct(&self) -> Option<f64> {
         let day = self.day_pnl?;
-        (self.gross_day_start > 0.0).then(|| day / self.gross_day_start * 100.0)
+        (self.gross_day_start > 0.0).then_some(day / self.gross_day_start * 100.0)
     }
 }
 
@@ -148,7 +148,7 @@ pub fn totals<'a>(
 /// A row's share of the portfolio, in percent. None when there is nothing
 /// to take a share of.
 pub fn weight(value: f64, total_value: f64) -> Option<f64> {
-    (total_value != 0.0).then(|| value / total_value * 100.0)
+    (total_value != 0.0).then_some(value / total_value * 100.0)
 }
 
 /// The symbols worth polling: the watchlist first, in its own order, then
