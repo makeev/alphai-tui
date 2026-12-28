@@ -22,7 +22,7 @@ use crate::ui::chart::move_color;
 use crate::ui::hits::{Button, Hits, ListKind};
 use crate::ui::keycap::{self, Pills};
 use crate::ui::radar::{self, AGE_W, COUNT_W, PACE_W, TONE_W};
-use crate::ui::{calendar, chart, ellipsize, news, summary, table};
+use crate::ui::{calendar, chart, ellipsize, news, split, summary, table};
 
 const W_SYMBOL: u16 = 10;
 const W_PRICE: u16 = 10;
@@ -69,6 +69,8 @@ pub(crate) fn render_overview(f: &mut Frame, area: Rect, app: &mut App, now: Dat
         app.hits.buttons.extend(buttons);
     }
     let (list_h, below) = split_body(body, app.symbols.len(), app.alphai_enabled);
+    app.overview_bare = below == Below::Nothing;
+    split::place_strip(app, !app.overview_bare);
     let [list, rest] =
         Layout::vertical([Constraint::Length(list_h), Constraint::Min(0)]).areas(body);
     if app.alphai_enabled {
@@ -76,7 +78,6 @@ pub(crate) fn render_overview(f: &mut Frame, area: Rect, app: &mut App, now: Dat
     } else {
         table::render_table(f, list, app);
     }
-    app.overview_bare = below == Below::Nothing;
     let (chart_area, strip_area) = match below {
         Below::Nothing => (None, None),
         Below::Strip => (None, Some(rest)),
@@ -260,7 +261,7 @@ fn render_list(f: &mut Frame, area: Rect, app: &mut App, now: DateTime<Utc>) {
             (Action::RemoveTicker, "remove", false),
             (Action::FindTicker, "find", true),
         ],
-        true,
+        !app.split_news,
     );
     app.hits.buttons.extend(buttons);
     let rows_area = Hits::rows_area(block.inner(area), 1);

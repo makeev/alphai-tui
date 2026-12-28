@@ -5,7 +5,7 @@
 //! pages by the handful), and the chart ignores it altogether (a preset
 //! switch refetches every ticker).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
@@ -15,12 +15,15 @@ use crate::alphai::radar::Evidence;
 use crate::alphai::{self, Article};
 use crate::keymap::Action;
 use crate::portfolio;
+use crate::ui;
 use crate::ui::article::Pages;
 use crate::ui::hits::{Button, ListKind, Modal, Press, Scroll};
-use crate::ui::{self, ViewId};
 
 /// Lines a wheel notch moves a text pane; lists move one row.
 const TEXT_STEP: u16 = 3;
+
+/// How soon a click on the same cell is the second half of a double click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// `url` as the browser gets it, if it is one a browser opens.
 pub(crate) fn web_page(url: &str) -> Option<String> {
@@ -114,7 +117,8 @@ impl App {
         if let Some((kind, _)) = self.hits.list_at(pos) {
             return match kind {
                 ListKind::Watchlist => self.move_watchlist(dir.into()),
-                ListKind::Feed => {
+                ListKind::NewsStrip if !self.split_news => self.strip.step(dir > 0),
+                ListKind::Feed | ListKind::NewsStrip => {
                     // Within the loaded rows only: paging stays on the key.
                     let len = self.visible_articles().map_or(0, <[_]>::len);
                     let next = step(self.news_selected, dir, len.saturating_sub(1));
@@ -144,7 +148,6 @@ impl App {
                     self.move_radar(dir.into());
                     before != self.radar_row()
                 }
-                ListKind::NewsStrip => self.strip.step(dir > 0),
                 ListKind::Categories | ListKind::TickerSearch => false,
             };
         }
@@ -178,7 +181,7 @@ impl App {
             Button::InsiderWindow(window) => self.insider_chart = window,
             Button::SummaryLayout(layout) => self.summary_layout = layout,
             Button::SummaryOrder(order) => self.summary_order = order,
-            Button::SplitLayout(layout) => self.split_layout = layout,
+            Button::SplitLayout(layout) => self.set_split_layout(layout),
             Button::RadarScope(scope) => self.set_radar_scope(scope),
             Button::RadarWindow(window) => self.radar_window = window,
         }
@@ -318,8 +321,20 @@ impl App {
         true
     }
 
+    /// The second click on a story of the Split news. Unlike the key it
+    /// never closes a card: the one on the desk follows the first click.
+    fn open_strip_story(&mut self) -> bool {
+        !self.desk_card && self.open_again(Action::Card)
+    }
+
     fn click(&mut self, pos: Position) -> bool {
         let top = self.top_modal();
+        let again = self.strip_click.take().is_some_and(|(at, when)| {
+            at == pos && when.elapsed() < DOUBLE_CLICK && self.split_news && top.is_none()
+        });
+        if again {
+            return self.open_strip_story();
+        }
         if let Some(press) = self.hits.key_at(pos, top) {
             return self.press_named(top, press);
         }
@@ -431,15 +446,19 @@ impl App {
                 true
             }
             ListKind::NewsStrip => {
-                // The strip exposes no articles of its own (v and Enter are
-                // inert there); the bundle it draws is the News view's.
+                // The first click brings the arrows to the story, and the
+                // chart to its bar; the second opens the card, like in the
+                // other feeds.
                 let key = self.news_cache_key();
                 let len = self.feeds.get(&key).map_or(0, |b| b.articles.len());
                 if row >= len {
                     return false;
                 }
-                self.switch_view(ui::view_index(ViewId::News));
-                self.news_selected = row;
+                if self.split_news && row == self.news_selected {
+                    return self.open_strip_story();
+                }
+                self.focus_story(row);
+                self.strip_click = Some((pos, Instant::now()));
                 true
             }
             // Neither Enter nor v does anything in the Portfolio, so a

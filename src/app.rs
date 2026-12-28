@@ -359,7 +359,8 @@ pub enum SplitLayout {
     Chart,
 }
 
-/// The Split news strip has no cursor, so the wheel moves its first row.
+/// Until the arrows are on it the Split news strip has no cursor, and the
+/// wheel moves its first row.
 /// That row belongs to one feed: another ticker or scope starts at the top.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StripScroll {
@@ -754,6 +755,10 @@ pub struct App {
     pub card_scroll: u16,
     /// Where the Split news strip starts.
     pub(crate) strip: StripScroll,
+    /// The click that brought the arrows to a story of the Split news. The
+    /// list may move under it to show the story whole, and the second half
+    /// of a double click still belongs to that story.
+    pub(crate) strip_click: Option<(ratatui::layout::Position, Instant)>,
     pub(crate) top_story: TopStory,
     /// The first card of the desk's watchlist. Cards are not rows, so the
     /// tables keep an offset of their own.
@@ -761,6 +766,14 @@ pub struct App {
     /// Whether the last frame had room for the desk. Where it had none the
     /// desk looks like the overview, and `x` skips the second of the two.
     pub(crate) desk_fits: bool,
+    /// Whether the last frame drew the Split news strip: there is nothing
+    /// to walk where it had no room.
+    pub(crate) strip_drawn: bool,
+    /// The Split view's arrows are on its news instead of its tickers. The
+    /// cursor is `news_selected`, the one of the News view.
+    pub(crate) split_news: bool,
+    /// The desk shows the story under that cursor where the tickers were.
+    pub(crate) desk_card: bool,
     pub news_table_state: TableState,
     pub article_overlay: ArticleOverlay,
     pub help: HelpOverlay,
@@ -914,9 +927,13 @@ impl App {
             alphai_ttl: init.ui.alphai_ttl,
             card_scroll: 0,
             strip: StripScroll::default(),
+            strip_click: None,
             top_story: TopStory::default(),
             desk_first: 0,
             desk_fits: true,
+            strip_drawn: false,
+            split_news: false,
+            desk_card: false,
             news_table_state: TableState::default(),
             positions: init.positions,
             portfolio_selected: 0,
@@ -1283,6 +1300,16 @@ impl App {
             return self.handle_category_key(key);
         }
         if key.code == KeyCode::Esc {
+            // A step back out of the Split news rather than out of the app:
+            // that is what the key is pressed for there.
+            if self.desk_card {
+                self.desk_card = false;
+                return false;
+            }
+            if self.split_news {
+                self.leave_split_news();
+                return false;
+            }
             return true;
         }
         if let KeyCode::Char(c @ '1'..='9') = key.code {
@@ -1306,12 +1333,13 @@ impl App {
     /// What a bound key does in the current view, from the keyboard or from
     /// a click on the keycap or hint that names it. Returns true to quit.
     pub(crate) fn run_action(&mut self, action: Action) -> bool {
-        let news_view = ui::VIEWS[self.view_idx].navigates_articles();
+        let news_view = self.walks_articles();
         let chart_view = ui::VIEWS[self.view_idx].has_chart_panel();
         let earnings_view = ui::VIEWS[self.view_idx].shows_earnings();
         let calendar_view = ui::VIEWS[self.view_idx].shows_calendar();
         // ←→ walk the watchlist wherever the view is scoped to one ticker.
-        let lr_ticker = news_view || earnings_view;
+        let lr_ticker = ui::VIEWS[self.view_idx].navigates_articles() || earnings_view;
+        let split_view = self.view_id() == ui::ViewId::Split;
         let news_feed = ui::VIEWS[self.view_idx].feed_shown() == Some(FeedKind::News);
         let any_feed = ui::VIEWS[self.view_idx].feed_shown().is_some();
         let insider_view = self.view_id() == ui::ViewId::Insider;
@@ -1423,12 +1451,13 @@ impl App {
             }
             // Summary: x picks the layout, f the order; the cursor walks the
             // tickers in the order on screen.
-            Action::CycleLayout if self.view_id() == ui::ViewId::Split => {
-                self.split_layout = self.split_layout.next();
-                if self.split_layout == SplitLayout::Overview && !self.desk_fits {
+            Action::CycleLayout if split_view => {
+                let mut next = self.split_layout.next();
+                if next == SplitLayout::Overview && !self.desk_fits {
                     // The desk was standing in as the overview already.
-                    self.split_layout = self.split_layout.next();
+                    next = next.next();
                 }
+                self.set_split_layout(next);
             }
             Action::CycleLayout if summary_view => self.summary_layout = self.summary_layout.next(),
             Action::CycleScope if summary_view => self.summary_order = self.summary_order.next(),
@@ -1436,6 +1465,10 @@ impl App {
             Action::Down if summary_view => self.move_summary(1),
             Action::CycleScope if calendar_view => {
                 self.calendar_filter = self.calendar_filter.next()
+            }
+            // Split: left and right move between its tickers and its news.
+            Action::Left | Action::Right if split_view => {
+                self.move_split_focus(action == Action::Left)
             }
             // News/Insider: up/down scroll articles, left/right switch ticker.
             Action::Up if news_view => {
@@ -1498,6 +1531,13 @@ impl App {
                 self.insider_card = !self.insider_card;
                 self.card_scroll = 0;
             }
+            // The desk keeps its chart in sight: the card opens in the column
+            // of the tickers, and up and down go on through the stories.
+            Action::Card if self.split_news && self.on_desk() => {
+                self.desk_card =
+                    !self.desk_card && self.visible_articles().is_some_and(|list| !list.is_empty());
+                self.card_scroll = 0;
+            }
             Action::Card
                 if news_view && self.visible_articles().is_some_and(|list| !list.is_empty()) =>
             {
@@ -1528,7 +1568,11 @@ impl App {
             Action::ToggleSma if chart_view => self.show_sma = !self.show_sma,
             Action::ToggleRsi if chart_view => self.show_rsi = !self.show_rsi,
             Action::ToggleVolume if chart_view => self.show_volume = !self.show_volume,
-            Action::NewsMarkers if chart_view => self.show_news_markers = !self.show_news_markers,
+            // In News too, where it is the way back from the bar of an old
+            // story to the newest ones.
+            Action::NewsMarkers if chart_view || self.news_beside_chart() => {
+                self.show_news_markers = !self.show_news_markers
+            }
             Action::MaType if chart_view => {
                 self.ma_type = match self.ma_type {
                     MaType::Sma => MaType::Ema,
@@ -1904,6 +1948,7 @@ impl App {
     /// In Portfolio, show the matching holding or chart an unheld ticker;
     /// in Radar, its row or, with none in the reading, its chart.
     fn choose_watchlist_row(&mut self, idx: usize) {
+        self.leave_split_news();
         if self.view_id() == ui::ViewId::Radar
             && let Some(slot) = self.radar_slot()
         {
@@ -1960,6 +2005,7 @@ impl App {
     fn reset_ticker_state(&mut self) {
         self.ticker_moved = Some(Instant::now());
         self.earnings_target = None;
+        self.leave_split_news();
         self.news_selected = 0;
         self.card_scroll = 0;
         self.earnings_scroll = 0;
@@ -2046,11 +2092,13 @@ impl App {
         false
     }
 
-    /// URL Enter opens for an article. News items default to their alphai.io
-    /// article page (settings can flip this to the original source); insider
-    /// filings always open the original, which points at the SEC filing.
+    /// URL Enter opens for an article. News items, in Split as in the News
+    /// view, default to their alphai.io article page (settings can flip this
+    /// to the original source); insider filings always open the original,
+    /// which points at the SEC filing.
     fn article_url(&self, a: &Article) -> String {
-        let url = if self.view_id() == ui::ViewId::News && !self.config.news_open_original() {
+        let news = ui::VIEWS[self.view_idx].feed_shown() == Some(FeedKind::News);
+        let url = if news && !self.config.news_open_original() {
             a.alphai_url().unwrap_or_else(|| a.original.url.clone())
         } else {
             a.original.url.clone()
@@ -2138,6 +2186,7 @@ impl App {
             {
                 self.select_symbol(self.selected);
             }
+            self.leave_split_news();
             self.view_idx = idx;
             self.news_selected = 0;
             self.card_scroll = 0;
@@ -2325,6 +2374,70 @@ impl App {
         self.news_scope = scope;
         self.news_selected = 0;
         self.card_scroll = 0;
+    }
+
+    /// The Split layout, from `x` or a click on its pill. The panes change
+    /// places, so the arrows start over on the tickers.
+    pub(crate) fn set_split_layout(&mut self, layout: SplitLayout) {
+        if layout != self.split_layout {
+            self.leave_split_news();
+            self.split_layout = layout;
+        }
+    }
+
+    /// Whether the last frame of the Split view was the desk itself, not
+    /// the overview standing in for it on a small terminal.
+    pub(crate) fn on_desk(&self) -> bool {
+        self.view_id() == ui::ViewId::Split
+            && self.split_layout == SplitLayout::Desk
+            && self.desk_fits
+    }
+
+    /// Whether up and down walk a list of articles: always in the views
+    /// made of one, in Split while its news has the arrows. What a cursor
+    /// needs (paging, the unseen markers, staying on its story through a
+    /// refresh) goes by this. `View::navigates_articles` does not know
+    /// about Split, or the view would ask for a key before showing a price.
+    pub(crate) fn walks_articles(&self) -> bool {
+        ui::VIEWS[self.view_idx].navigates_articles() || self.split_news
+    }
+
+    /// Left and right in Split. On the desk the news is left of the
+    /// tickers. In the other layouts it is under them, so either key goes
+    /// to the other pane.
+    fn move_split_focus(&mut self, left: bool) {
+        if self.split_news {
+            if !left || !self.on_desk() {
+                self.leave_split_news();
+            }
+        } else if (left || !self.on_desk()) && self.strip_drawn {
+            let key = self.news_cache_key();
+            // The first story in sight: the wheel may have been here before.
+            let first = self.feeds.get(&key).map_or(0, |b| {
+                self.strip
+                    .first(&key, &b.articles, b.articles.len().saturating_sub(1))
+            });
+            self.focus_story(first);
+        }
+    }
+
+    /// Puts the Split view's arrows on a story of its news.
+    pub(crate) fn focus_story(&mut self, row: usize) {
+        self.split_news = true;
+        self.news_selected = row;
+        self.card_scroll = 0;
+    }
+
+    /// The arrows go back to the tickers. The cursor returns to the first
+    /// row, where a feed nobody reads has to be for its head to refresh
+    /// (`ensure_feed_data`).
+    pub(crate) fn leave_split_news(&mut self) {
+        if self.split_news {
+            self.split_news = false;
+            self.desk_card = false;
+            self.news_selected = 0;
+            self.card_scroll = 0;
+        }
     }
 
     /// The News layout, from `x` or a click on its pill.

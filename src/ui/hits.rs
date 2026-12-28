@@ -20,8 +20,8 @@ pub enum ListKind {
     Watchlist,
     /// A news or insider feed with a cursor (News and Insider views).
     Feed,
-    /// The Split news strip: no cursor of its own, a click opens the News
-    /// view on that row.
+    /// The Split news strip, and the desk's top story as a row of it: a
+    /// click brings the arrows there, the next one opens the card.
     NewsStrip,
     Portfolio,
     /// The Insider view's people mode: one row per reporting owner.
@@ -40,7 +40,8 @@ pub enum ListKind {
 /// A text pane the wheel scrolls, by the `App` field it moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scroll {
-    /// The article card pane beside or under a feed (`card_scroll`).
+    /// The article card pane beside or under a feed, or in the tickers'
+    /// place on the Split desk (`card_scroll`).
     Card,
     /// The top story on the Split desk (`top_story`).
     TopStory,

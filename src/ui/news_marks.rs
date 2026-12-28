@@ -40,6 +40,88 @@ pub(crate) struct Mark<'a> {
     pub article: &'a Article,
     /// The article the reader has open next to the chart.
     pub focused: bool,
+    /// No bar covers its time, and this is the first one after it: only the
+    /// article in focus is marked that way, and the border says so.
+    pub next: bool,
+}
+
+/// Where the story in focus is on the loaded bars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    /// Published inside this bar.
+    Bar(usize),
+    /// Published between bars (a closed market, a session the chart leaves
+    /// out, a gap in the source): the first bar after it, where the price
+    /// could first answer.
+    Next(usize),
+    /// Newer than the last bar.
+    NoneYet,
+    /// Older than the first one.
+    Older,
+}
+
+impl Spot {
+    pub(crate) fn bar(self) -> Option<usize> {
+        match self {
+            Self::Bar(i) | Self::Next(i) => Some(i),
+            Self::NoneYet | Self::Older => None,
+        }
+    }
+
+    /// Why there is no mark, in the widest words that fit. They speak of
+    /// bars and not of the market: a bar can also be missing because the
+    /// feed is late or has a hole in it.
+    fn note(self, width: u16) -> Option<&'static str> {
+        let forms = match self {
+            Self::Bar(_) | Self::Next(_) => return None,
+            Self::NoneYet => [" no bar since this story yet ", " no bar yet "],
+            Self::Older => [" story is older than this chart ", " older than chart "],
+        };
+        let room = usize::from(width.saturating_sub(2));
+        forms.into_iter().find(|text| text.len() <= room)
+    }
+}
+
+/// When a bar stops trading: its interval, cut by the end of its session.
+/// An hourly bar opened at 15:30 is over at the closing bell, and a daily
+/// one does not reach into the next morning.
+fn end(bar: &Candle, interval: Interval, symbol: &str) -> i64 {
+    bar.trading_bounds(symbol, interval).map_or_else(
+        || bar.ts.saturating_add(interval.secs()),
+        |(bounds, _)| bounds.end,
+    )
+}
+
+/// None for a story without a parsable time, or a chart without bars.
+pub(crate) fn locate(
+    a: &Article,
+    candles: &[Candle],
+    interval: Interval,
+    symbol: &str,
+) -> Option<Spot> {
+    let ts = a.published()?.timestamp();
+    let Some(before) = candles.partition_point(|c| c.ts <= ts).checked_sub(1) else {
+        return (!candles.is_empty()).then_some(Spot::Older);
+    };
+    Some(if ts < end(&candles[before], interval, symbol) {
+        Spot::Bar(before)
+    } else if before + 1 < candles.len() {
+        Spot::Next(before + 1)
+    } else {
+        Spot::NoneYet
+    })
+}
+
+/// Marks the story in focus on the first bar after it, over whatever that
+/// bar carried.
+pub(crate) fn mark_next<'a>(marks: &mut Vec<Mark<'a>>, col: usize, article: &'a Article) {
+    marks.retain(|m| m.col != col);
+    marks.push(Mark {
+        col,
+        article,
+        focused: true,
+        next: true,
+    });
 }
 
 /// At most one mark per column: the highest-scoring article published
@@ -54,7 +136,9 @@ pub(crate) struct Mark<'a> {
 /// first candle on screen are dropped rather than clamped to the left edge,
 /// and rows without a parsable timestamp are never placed. A candle ends
 /// after its interval, so overnight gaps and missing recent bars cannot
-/// pin unrelated news onto the previous candle.
+/// pin unrelated news onto the previous candle. The story in focus is held
+/// to the closing bell as well: past it `locate` has the next bar, and
+/// `mark_next` puts it there.
 pub(crate) fn place<'a>(
     articles: impl IntoIterator<Item = &'a Article>,
     candles: &[Candle],
@@ -81,6 +165,9 @@ pub(crate) fn place<'a>(
             continue;
         }
         let focused = focus.is_some_and(|uid| !uid.is_empty() && a.original.uid == uid);
+        if focused && ts >= end(&candles[col], interval, symbol) {
+            continue;
+        }
         let lead = event::reported_by(a, symbol) && event::shown(a).is_some_and(event::is_material);
         let weight = a.score() + if lead { MATERIAL_LEAD } else { 0 };
         let cand = (focused, weight, ts, a);
@@ -95,6 +182,7 @@ pub(crate) fn place<'a>(
                 col,
                 article,
                 focused,
+                next: false,
             })
         })
         .collect()
@@ -148,6 +236,11 @@ pub(crate) fn glyph(a: &Article, symbol: &str, theme: &Theme) -> (char, Style) {
     (shape(a, symbol), style(a, theme))
 }
 
+/// The chart's bottom border while a story in focus has no bar to mark.
+pub(crate) fn no_bar(spot: Spot, width: u16, theme: &Theme) -> Option<Line<'static>> {
+    Some(Line::styled(spot.note(width)?, theme.subtle()))
+}
+
 /// The chart's bottom border: the freshest mark's glyph, age and headline.
 /// None when the chart is too narrow to say anything a reader could use.
 pub(crate) fn headline(
@@ -162,14 +255,21 @@ pub(crate) fn headline(
     let a = mark.article;
     let (ch, style) = glyph(a, symbol, theme);
     let age = a.age(chrono::Utc::now());
-    let prefix = if age.is_empty() {
+    let mut prefix = if age.is_empty() {
         " ".to_string()
     } else {
         format!(" {age} · ")
     };
     // Two columns for the glyph and its space, one for the trailing space,
     // two more for the border corners the title must not run into.
-    let room = (width as usize).saturating_sub(prefix.chars().count() + 5);
+    let room = |prefix: &str| (width as usize).saturating_sub(prefix.chars().count() + 5);
+    if mark.next {
+        let noted = format!("{prefix}on the next bar · ");
+        if room(&noted) >= TITLE_MIN_WIDTH {
+            prefix = noted;
+        }
+    }
+    let room = room(&prefix);
     if room < TITLE_MIN_WIDTH {
         return None;
     }
@@ -255,6 +355,76 @@ mod tests {
         candles.extend(self::candles(90_000, 300, 2));
         let articles = vec![row(2_000, 9, "positive")];
         assert!(place(&articles, &candles, Interval::M5, None, "AAPL").is_empty());
+    }
+
+    #[test]
+    fn a_story_is_in_a_bar_between_two_or_off_either_end() {
+        let mut candles = candles(1_000, 300, 2);
+        candles.extend(self::candles(90_000, 300, 2));
+        let at = |ts| locate(&row(ts, 5, "neutral"), &candles, Interval::M5, "BTC-USD");
+        assert_eq!(at(999), Some(Spot::Older));
+        assert_eq!(at(1_000), Some(Spot::Bar(0)));
+        assert_eq!(at(1_599), Some(Spot::Bar(1)));
+        // The session is over: the next bar is the first of another one.
+        assert_eq!(at(1_600), Some(Spot::Next(2)));
+        assert_eq!(at(90_599), Some(Spot::Bar(3)));
+        assert_eq!(at(90_600), Some(Spot::NoneYet));
+        assert_eq!(
+            locate(&row(1, 5, "neutral"), &[], Interval::M5, "AAPL"),
+            None
+        );
+        let undated: Article = serde_json::from_str(r#"{"original": {"uid": "u"}}"#).unwrap();
+        assert_eq!(locate(&undated, &candles, Interval::M5, "AAPL"), None);
+    }
+
+    /// The bell ends a bar before its interval does. News after it, when
+    /// most companies report, is about the next bar and not that one.
+    #[test]
+    fn the_story_in_focus_is_not_on_a_bar_the_bell_has_closed() {
+        let ts = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp();
+        let bars = |starts: &[&str]| -> Vec<Candle> {
+            starts.iter().flat_map(|s| candles(ts(s), 0, 1)).collect()
+        };
+        // Tuesday and Wednesday, New York time, by the hour and by the day.
+        let hours = bars(&[
+            "2026-12-08T14:30:00-05:00",
+            "2026-12-08T15:30:00-05:00",
+            "2026-12-09T09:30:00-05:00",
+        ]);
+        let days = bars(&["2026-12-08T09:30:00-05:00", "2026-12-09T09:30:00-05:00"]);
+        for (at, hour, day) in [
+            ("2026-12-08T15:59:00-05:00", Spot::Bar(1), Spot::Bar(0)),
+            ("2026-12-08T16:05:00-05:00", Spot::Next(2), Spot::Next(1)),
+            ("2026-12-09T07:00:00-05:00", Spot::Next(2), Spot::Next(1)),
+            ("2026-12-09T09:45:00-05:00", Spot::Bar(2), Spot::Bar(1)),
+        ] {
+            let a = [row(ts(at), 7, "positive")];
+            for (candles, interval, spot) in
+                [(&hours, Interval::M60, hour), (&days, Interval::D1, day)]
+            {
+                assert_eq!(locate(&a[0], candles, interval, "AAPL"), Some(spot), "{at}");
+                // One place at a time: `place` leaves the next bar to `mark_next`.
+                let marks = place(&a, candles, interval, Some(&a[0].original.uid), "AAPL");
+                let placed = marks.iter().find(|m| m.focused).map(|m| Spot::Bar(m.col));
+                assert_eq!(placed, matches!(spot, Spot::Bar(_)).then_some(spot), "{at}");
+            }
+            // Around the clock there is no bell.
+            let open = locate(&a[0], &days, Interval::D1, "BTC-USD");
+            assert!(matches!(open, Some(Spot::Bar(_))), "{at}");
+        }
+    }
+
+    /// The story of the next bar takes the place of what that bar carried.
+    #[test]
+    fn a_story_put_on_the_next_bar_is_its_only_mark() {
+        let bars = candles(1_000, 300, 3);
+        let rows = [row(1_350, 9, "negative"), row(1_000, 5, "neutral")];
+        let mut marks = place(&rows, &bars, Interval::M5, None, "AAPL");
+        let story = row(900, 5, "positive");
+        mark_next(&mut marks, 1, &story);
+        let mut cols: Vec<_> = marks.iter().map(|m| (m.col, m.focused, m.next)).collect();
+        cols.sort_unstable();
+        assert_eq!(cols, [(0, false, false), (1, true, true)]);
     }
 
     #[test]

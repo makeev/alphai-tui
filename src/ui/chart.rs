@@ -17,7 +17,7 @@ use crate::ui::hits::Button;
 use crate::ui::keycap::{self, Pills, Title};
 use crate::ui::{Hint, View, ViewId};
 use crate::ui::{
-    news_marks,
+    news_marks::{self, Spot},
     time_axis::{self, TimeAxis},
 };
 
@@ -560,10 +560,8 @@ fn push_title_span(spans: &mut Vec<Span<'static>>, span: Span<'static>, width: u
 
 /// The bar's clock is independent of the quote's clock in the rail. Keep
 /// its price, provenance and timestamp together, including on mixed feeds.
-fn bar_line(data: &TickerData, app: &App, width: u16) -> Line<'static> {
-    let Some(bar) = data.candles.last() else {
-        return Line::default();
-    };
+/// `bar` is the newest one, or the bar of the `story` the chart went back to.
+fn bar_line(data: &TickerData, bar: &Candle, story: bool, app: &App, width: u16) -> Line<'static> {
     let mut spans = Vec::new();
     if let Some(rule) = app.alerts.get(&data.quote.symbol) {
         spans.push(Span::styled(
@@ -572,7 +570,10 @@ fn bar_line(data: &TickerData, app: &App, width: u16) -> Line<'static> {
         ));
     }
     spans.extend([
-        Span::styled("Last bar ", app.theme.subtle()),
+        Span::styled(
+            if story { "Story bar " } else { "Last bar " },
+            app.theme.subtle(),
+        ),
         Span::raw(fmt_price(bar.close)),
     ]);
     let us = market::is_us_equity(&data.quote.symbol);
@@ -594,25 +595,22 @@ fn bar_line(data: &TickerData, app: &App, width: u16) -> Line<'static> {
 
 /// The chart's bottom border when the news marks have something to name:
 /// the freshest of them, with its headline. Shared by both chart modes.
-/// With an article in focus (the News card) the border names that one
-/// instead, or says it is not on this chart, so the highlighted mark never
-/// sits under somebody else's headline.
+/// With an article in focus (the News card, the Split cursor) the border
+/// names that one instead, or says why it has no bar, so the highlighted
+/// mark never sits under somebody else's headline.
 fn headline(
     marks: &[news_marks::Mark],
-    focus: bool,
+    focus: Option<Option<Spot>>,
     symbol: &str,
     width: u16,
     theme: &Theme,
 ) -> Option<Line<'static>> {
-    if !focus {
+    let Some(spot) = focus else {
         return news_marks::headline(news_marks::latest(marks)?, symbol, width, theme);
-    }
+    };
     match marks.iter().find(|m| m.focused) {
         Some(mark) => news_marks::headline(mark, symbol, width, theme),
-        None => Some(Line::styled(
-            " selected story is outside this window ",
-            theme.subtle(),
-        )),
+        None => news_marks::no_bar(spot?, width, theme),
     }
 }
 
@@ -684,6 +682,17 @@ fn render_price_candles(
         q.prev_close
     };
     let visible = &data.candles[cut..];
+    // The ticker's story in focus and its bar. Read from the cache the News
+    // and Split views fill, like every mark below, so this costs nothing.
+    let focus = app
+        .chart_focus(symbol)
+        .filter(|_| app.show_news_markers)
+        .and_then(|uid| {
+            app.ticker_articles(symbol)
+                .find(|a| a.original.uid == uid)
+                .map(|a| (a, news_marks::locate(a, visible, drawn.interval, symbol)))
+        });
+    let story_bar = focus.and_then(|(_, spot)| spot?.bar());
     let panel = app.theme.panel();
     // Titles live on the border row, so the inner area is known before any
     // of them is: the block itself is rendered further down, once the
@@ -719,15 +728,31 @@ fn render_price_candles(
     // the window holds more bars than fit, the newest ones show and the
     // title counts the rest. The right margin stays out of the candle zone
     // entirely: it hosts the last-price marker.
-    let margin = margin_cols(plot.width, app.chart.right_margin_pct);
+    let mut margin = margin_cols(plot.width, app.chart.right_margin_pct);
+    let fit = |margin: u16| (usize::from(plot.width - margin) / 2).max(1);
+    let mut shown = newest_that_fit(visible.len(), fit(margin));
+    // A story from before those bars takes the chart back to its own. There
+    // is no live price in that window, so its margin goes to the candles.
+    let back = story_bar.filter(|&at| at < shown.start);
+    if let Some(at) = back {
+        margin = 0;
+        shown = window_on(visible.len(), fit(margin), at);
+    }
     let usable = plot.width - margin;
     let max_cols = usable as usize;
-    let max_candles = (max_cols / 2).max(1);
-    let shown = newest_that_fit(visible.len(), max_candles);
     let display: Vec<Candle> = visible[shown.clone()].to_vec();
     let sample_idx: Vec<usize> = shown.clone().collect();
-    let note =
-        (shown.start > 0).then(|| format!("last {} of {} bars", display.len(), visible.len()));
+    // Nothing to count where every bar is on screen: without the margin the
+    // way back to a story can be enough for all of them.
+    let note = (display.len() < visible.len()).then(|| match back {
+        Some(_) => format!(
+            "bars {}-{} of {}",
+            shown.start + 1,
+            shown.end,
+            visible.len()
+        ),
+        None => format!("last {} of {} bars", display.len(), visible.len()),
+    });
     let (title, pills) = chart_title(
         symbol,
         data,
@@ -740,7 +765,13 @@ fn render_price_candles(
     hits.extend(keycap::place_left(pills, area));
     let title_w = title.width();
     let block = panel.title(title);
-    let (y_lo, y_hi) = y_range(&display, reference, marker_price);
+    // Today's price and yesterday's close say nothing about an older window,
+    // and would flatten its candles.
+    let (reference, scale_to) = match back {
+        Some(_) => (None, display[0].close),
+        None => (reference, marker_price),
+    };
+    let (y_lo, y_hi) = y_range(&display, reference, scale_to);
     let y_labels = y_labels(y_lo, y_hi);
     // Spread the visible history across the candle zone even when only
     // a few pre-market bars exist. Keep bodies at most 3 columns wide.
@@ -759,25 +790,28 @@ fn render_price_candles(
         drawn.sessions,
         app.chart.timezone,
         market::is_us_equity(symbol),
-        visible.last().unwrap().ts,
+        display.last().unwrap().ts,
     );
 
     // The ticker's news, placed on the candles on screen; rows older than
-    // the first of them are dropped by `place`. Read from the cache the News
-    // and Split views fill, so this costs nothing.
-    let focus = app.chart_focus(symbol);
-    let marks = if app.show_news_markers {
+    // the first of them are dropped by `place`.
+    let mut marks = if app.show_news_markers {
         news_marks::place(
             app.ticker_articles(symbol),
             &display,
             drawn.interval,
-            focus.as_deref(),
+            focus.map(|(a, _)| a.original.uid.as_str()),
             symbol,
         )
     } else {
         Vec::new()
     };
-    let focus = focus.is_some() && app.show_news_markers;
+    if let Some((a, Some(Spot::Next(at)))) = focus
+        && shown.contains(&at)
+    {
+        news_marks::mark_next(&mut marks, at - shown.start, a);
+    }
+    let focus = focus.map(|(_, spot)| spot);
     // The switches go bottom right where they leave the headline its room;
     // a story beats the keys, which the footer also lists.
     let full = headline(&marks, focus, symbol, area.width, &app.theme);
@@ -807,7 +841,8 @@ fn render_price_candles(
     // inside the chart: the last bar's row leaves most of its width free.
     // On the border where that row is full, nowhere where both are.
     let legend = legend(&marks, symbol, &axis, app);
-    let bar = bar_line(data, app, inner.width);
+    let bar = &visible[back.unwrap_or(visible.len() - 1)];
+    let bar = bar_line(data, bar, back.is_some(), app, inner.width);
     let row = Rect { height: 1, ..inner };
     let legend_w = legend.width() as u16;
     let beside_bar = legend_w > 0 && bar.width() as u16 + 1 + legend_w <= inner.width;
@@ -1104,6 +1139,20 @@ fn scale(v: f64, y_lo: f64, y_hi: f64, sub_rows: usize) -> usize {
 /// width, and a narrow plot simply reaches less far back.
 fn newest_that_fit(len: usize, max: usize) -> std::ops::Range<usize> {
     len.saturating_sub(max)..len
+}
+
+/// The bars a plot shows to have bar `at` among them. The window moves by
+/// thirds of the plot rather than to every bar, so neighbouring stories
+/// share one and the chart stands still between them. The bar is in the
+/// middle third, or further left where the history starts, and what came
+/// after it always has a third of the plot at least.
+fn window_on(len: usize, max: usize, at: usize) -> std::ops::Range<usize> {
+    let third = (max / 3).max(1);
+    let start = (at / third).saturating_sub(1) * third;
+    // A plot of one bar shows that very bar.
+    let start = start.max((at + 1).saturating_sub(max));
+    let start = start.min(len.saturating_sub(max));
+    start..(start + max).min(len)
 }
 
 /// Vertical span of the plot: the candles' lows and highs, the reference
@@ -1461,6 +1510,10 @@ fn render_rsi(
         );
         return;
     };
+    // The figure is the one at the right edge, also where a story took the
+    // chart back from the newest bars.
+    let edge = geom.sample_idx.last().and_then(|raw| values[cut + raw]);
+    let last = edge.unwrap_or(last);
     let color = if last >= 70.0 {
         theme.down
     } else if last <= 30.0 {
@@ -1536,6 +1589,28 @@ mod tests {
         assert_eq!(newest_that_fit(192, 70), 122..192);
         assert_eq!(newest_that_fit(30, 70), 0..30);
         assert_eq!(newest_that_fit(0, 70), 0..0);
+    }
+
+    #[test]
+    fn the_window_of_a_story_holds_its_bar_and_what_came_after() {
+        for len in 1..90 {
+            for max in 1..40 {
+                let mut windows = std::collections::HashSet::new();
+                for at in 0..len {
+                    let shown = window_on(len, max, at);
+                    assert!(shown.contains(&at), "{at} of {len} in {max}: {shown:?}");
+                    assert_eq!(shown.len(), max.min(len));
+                    let after = shown.end - 1 - at;
+                    assert!(
+                        shown.end == len || after + 1 >= max / 3,
+                        "{at} of {len} in {max}: {shown:?}"
+                    );
+                    windows.insert(shown.start);
+                }
+                // By thirds, not by bars.
+                assert!(windows.len() <= len / (max / 3).max(1) + 2);
+            }
+        }
     }
 
     #[test]

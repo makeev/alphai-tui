@@ -5,6 +5,28 @@ the crates.io releases; from 0.7.0 on each one is also a git tag and a
 GitHub release with prebuilt binaries. The Homebrew tap, the AUR and the
 apt repository joined later, and carry every version since.
 
+## 0.49.0 - 2026-12-28
+
+- Walk the news without leaving Split. `←` moves the arrows to the
+  headlines, `↑` and `↓` go through them, and the chart marks the bar each
+  story came out in. `→` or `Esc` returns to the tickers. Moving through
+  headlines sends no requests.
+- `v` opens the selected story with its AI analysis. On the desk it takes
+  the watchlist's column, so the chart and the story are on screen together.
+  `Enter` opens the story in your browser.
+- The chart goes back to the bar of an older story, in Split and in News.
+  Before, a story older than the bars on screen had no mark. `Story bar`
+  shows the close of that bar, and the newest bars return with the live
+  price.
+- A story published while the market was closed is marked on the bar after
+  it, and the chart's bottom border says so.
+- `n` hides the news marks in the News view too. That also brings back the
+  newest bars after a look at an older story.
+- A click on a headline in Split selects it and marks its bar, and a second
+  click opens its card. It used to switch to the News view.
+- The note about a story with no bar no longer runs under the chart's
+  switches.
+
 ## 0.48.0 - 2026-12-26
 
 - Split now opens on a desk: the chart on the left, the selected ticker's

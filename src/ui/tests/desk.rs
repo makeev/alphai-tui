@@ -30,7 +30,7 @@ fn with_news(app: &mut App, symbol: &str, lead: &str) {
     );
 }
 
-fn mouse(app: &mut App, kind: MouseEventKind, x: u16, y: u16) -> bool {
+pub(super) fn mouse(app: &mut App, kind: MouseEventKind, x: u16, y: u16) -> bool {
     app.handle_mouse(MouseEvent {
         kind,
         column: x,
@@ -39,12 +39,12 @@ fn mouse(app: &mut App, kind: MouseEventKind, x: u16, y: u16) -> bool {
     })
 }
 
-fn click(app: &mut App, x: u16, y: u16) -> bool {
+pub(super) fn click(app: &mut App, x: u16, y: u16) -> bool {
     mouse(app, MouseEventKind::Down(MouseButton::Left), x, y)
 }
 
 /// Where `text` starts on the screen, by character cells.
-fn find(screen: &str, text: &str) -> (u16, u16) {
+pub(super) fn find(screen: &str, text: &str) -> (u16, u16) {
     screen
         .lines()
         .enumerate()
@@ -134,13 +134,14 @@ fn a_short_watchlist_opens_the_top_story_under_it() {
     let selected = app.selected;
     mouse(&mut app, MouseEventKind::ScrollDown, pane.x + 3, pane.y + 2);
     assert_eq!(app.selected, selected, "the wheel moved the watchlist");
-    // Its title is a link, the text under it leads to the News view.
+    // Its title is a link, the text under it leads to its row in the news.
     crate::app::opened_urls();
     click(&mut app, pane.x + 3, pane.y + 1);
     assert_eq!(crate::app::opened_urls().len(), 1);
     assert_eq!(app.view_id(), ui::ViewId::Split);
     assert!(click(&mut app, pane.x + 3, pane.y + 4));
-    assert_eq!(app.view_id(), ui::ViewId::News);
+    assert_eq!(app.view_id(), ui::ViewId::Split);
+    assert!(app.split_news);
     assert_eq!(app.news_selected, 1);
     assert!(cmds.try_recv().is_err(), "a click requested a feed");
 
@@ -153,7 +154,7 @@ fn a_short_watchlist_opens_the_top_story_under_it() {
 }
 
 #[test]
-fn a_card_selects_and_any_line_of_a_headline_opens_it() {
+fn a_card_selects_and_so_does_any_line_of_a_headline() {
     let (mut app, mut cmds) = desk_app(&["TSLA", "AAPL", "NVDA"]);
     arrive(&mut app, reading());
     with_news(&mut app, "TSLA", "Shares slip");
@@ -163,8 +164,12 @@ fn a_card_selects_and_any_line_of_a_headline_opens_it() {
     // The second line of the wrapped headline, not the one it starts on.
     let (x, y) = find(&screen, "A supplier");
     assert!(click(&mut app, x, y + 1));
-    assert_eq!((app.view_id(), app.news_selected), (ui::ViewId::News, 0));
-    app.view_idx = ui::view_index(ui::ViewId::Split);
+    assert_eq!((app.view_id(), app.news_selected), (ui::ViewId::Split, 0));
+    assert!(app.split_news && !app.desk_card);
+    render_sized(&mut app, 160, 45);
+    assert!(click(&mut app, x, y + 1), "the second click opens the card");
+    assert!(app.desk_card);
+    press(&mut app, KeyCode::Right);
     render_sized(&mut app, 160, 45);
     let rows: Vec<usize> = app
         .hits
@@ -324,8 +329,8 @@ fn only_the_ticker_is_inverted_on_the_terminals_own_colors() {
     assert_eq!(inverted, "TSLA");
 }
 
-/// The strip has no cursor: the wheel moves the stories themselves, stops
-/// at both ends and starts over for another ticker.
+/// Without the arrows on it the strip has no cursor: the wheel moves the
+/// stories themselves, stops at both ends and starts over for another ticker.
 #[test]
 fn the_wheel_walks_the_news_to_the_last_story() {
     for layout in [SplitLayout::Desk, SplitLayout::Overview] {
@@ -359,7 +364,7 @@ fn the_wheel_walks_the_news_to_the_last_story() {
         assert!(click(&mut app, x, y));
         assert_eq!(app.news_selected, 39);
 
-        app.view_idx = ui::view_index(ui::ViewId::Split);
+        press(&mut app, KeyCode::Esc);
         app.selected = 1;
         let screen = render_sized(&mut app, 160, 45);
         assert!(screen.contains("Story number 0."), "{screen}");

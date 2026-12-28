@@ -73,7 +73,7 @@ visible across views. The screenshots use the `dracula` preset.
 
 ### 1 Split: the default view
 
-![alphai-tui Split view on its desk: the Apple candlestick chart with news marks and the pre and post sessions shaded, the ticker's scored news in the middle column, and the watchlist on the right with the news count against the usual one, the tone and the lead story under each ticker, over the top story and its AI analysis](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/split.png)
+![alphai-tui Split view on its desk: the Apple candlestick chart with news marks and the pre and post sessions shaded, the ticker's scored news in the middle column with one story selected and its mark highlighted on the chart, and the watchlist on the right with the news count against the usual one, the tone and the lead story under each ticker, over the top story and its AI analysis](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/split.png)
 
 Three layouts, and `x` or a click on their names switches between them.
 
@@ -123,6 +123,15 @@ row.
 
 `split_layout = "overview"` or `"chart"` under `[ui]` starts Split with
 that layout.
+
+`←` moves the arrows from the watchlist to the news in all three layouts.
+`↑` and `↓` then go from headline to headline, and the chart marks the bar
+each story came out in, so you see what the price did next. `v` opens the
+story with its AI analysis. On the desk it takes the watchlist's column and
+the chart stays in view; in the other two layouts it covers the screen.
+`Enter` opens the story in your browser. `→` or `Esc` returns to the
+tickers. Moving through headlines sends no requests, and `↓` on the last one
+loads the next page.
 
 `a` adds a ticker without leaving the app (type the symbol, Enter), `d`
 drops the selected one. Both write that ticker to the config's watchlist
@@ -283,6 +292,16 @@ event, brighter for a higher relevance score, and the freshest of them
 named on the bottom border. An event that can move a stock on its own,
 such as an offering, a deal or a dividend cut, counts two points higher
 than the coverage it shares a candle with. `n` turns the marks off.
+Select a story in News or in Split and its mark is inverted, with the
+headline on the bottom border. A story older than the bars on screen takes
+the chart back to its own bar. The title then counts `bars 41-110 of 320`,
+`Story bar` shows that bar's close in place of `Last bar`, and the live
+price comes back with the newest bars. A story published while the market
+was closed is marked on the bar after it, and the border says
+`on the next bar`. If there is no such bar yet, or the story is older than
+the whole chart, the border says that. `n` turns the marks off and brings
+back the newest bars.
+
 The marks use the ticker's news cached by Split or News. They appear once
 the feed loads and cost no extra API requests. The chart's top right
 corner keeps a key to what is on screen: the kinds of mark it draws
@@ -703,7 +722,8 @@ second click on it does what the keys do there. In News, Insider and
 Calendar that is `v`, the card (in a wide Insider view, which has a column
 for it, `v` folds the column away and back). In Radar it opens the ticker's
 news and in People the person's latest filing. A Portfolio row is only
-selected. A click on a story in Split opens the News view on that article.
+selected. In Split the first click on a story moves the arrows to it and
+marks its bar on the chart, and the second one opens its card.
 
 Underlined text is a link. A card's title opens the same page as `Enter`,
 and the line under it names both pages, `alphai.io` and the publisher's
@@ -725,8 +745,9 @@ the button saves. A click outside a prompt or settings never closes it or
 loses what you typed.
 
 A click never quits, never drops a saved ticker (`d`) and never clears a
-holding. The wheel moves the cursor in lists and scrolls the Split news, the
-article card, the earnings read, the help and the settings. It never loads
+holding. The wheel moves the cursor in lists and scrolls the article card,
+the earnings read, the help and the settings. It scrolls the Split news too,
+until the arrows are on it and there is a cursor to move. It never loads
 another page of a feed and never changes the chart preset, so a trackpad
 flick costs no requests; a click on `load older articles` under a feed asks
 for one page.
@@ -1056,13 +1077,15 @@ defaults. API keys can also come from env vars, which win over the config:
 | `d` | everywhere | remove the selected ticker (the last one stays) |
 | `p` | everywhere | set what you hold of the ticker: `qty avg`, `Enter` saves it to the config, an empty line clears it |
 | `A` | everywhere | set or rearm a session price alert: `>= 150` or `<= 140`; empty clears, `Esc` cancels |
-| `↑` `↓` / `j` `k` | news, insider | scroll articles |
+| `↑` `↓` / `j` `k` | news, insider, split after `←` | scroll articles |
 | `↑` `↓` / `j` `k` | earnings | scroll the read |
 | `↑` `↓` / `j` `k` | calendar | select event |
 | `↑` `↓` / `j` `k` | radar | select ticker |
 | `←` `→` / `h` `l` | news, insider, earnings | switch ticker |
+| `←` / `h` | split | move the arrows to the news |
+| `→` / `l` | split | move them back to the tickers |
 | `Enter` / `o` | split, news, insider, earnings, calendar, radar without an AlphAI key | connect AlphAI |
-| `Enter` / `o` | news, insider | open article in browser |
+| `Enter` / `o` | news, insider, split after `←` | open article in browser |
 | `Enter` / `o` | earnings | open the read on alphai.io |
 | `Enter` / `o` | calendar | open macro source or the exact linked earnings read |
 | `Enter` / `o` | radar | open the ticker's news |
@@ -1072,15 +1095,16 @@ defaults. API keys can also come from env vars, which win over the config:
 | `f` | summary | order the tickers: as listed, or by the day's move |
 | `f` | radar | switch between the whole market and the watchlist |
 | `v` | news, insider | fullscreen article card; scroll with `↑` `↓`, `Esc` closes |
+| `v` | split after `←` | article card: in the watchlist's column on the desk, where `↑` `↓` go on to the next story, fullscreen in the other layouts |
 | `E` | everywhere | draw pre and post market candles too (Yahoo, Alpaca and Tiingo); says why when there are none |
 | `x` | split | cycle the layout: desk, overview, big chart |
 | `x` | news | cycle the layout: chart over the list, stacked, or side-by-side |
 | `x` | insider | switch between the filings and the people |
 | `x` | summary | cycle the layout: cards, heatmap, compare |
-| `PgUp` `PgDn` | news | scroll the article card pane |
+| `PgUp` `PgDn` | news, split | scroll the article card pane |
 | `PgUp` `PgDn` | earnings | page through the read |
 | `PgUp` `PgDn` | calendar, radar | move ten rows |
-| `↓` / `j` on the last row | news, insider | load the next page of the feed |
+| `↓` / `j` on the last row | news, insider, split after `←` | load the next page of the feed |
 | `f` | news, split | cycle news scope: selected ticker, its events, whole market, trending |
 | `+` / `-` | news, insider, split | raise / lower the visible feed's score filter, with or without shift (`=` and `_` work too); news: relevance, starts at 5; insider: trade size, starts at 1, every filing |
 | `C` | news, split | pick the news categories to show: `space` toggles, `o` only this one, `a` all, `Enter` applies, `Esc` cancels |
@@ -1090,7 +1114,7 @@ defaults. API keys can also come from env vars, which win over the config:
 | `e` | chart, split | average them simple (SMA) or exponential (EMA) |
 | `i` | chart, split | toggle the RSI(14) panel |
 | `b` | chart, split | toggle the volume panel |
-| `n` | chart, split | mark the ticker's cached news on the candles |
+| `n` | chart, split, news with the chart above the list | mark the ticker's cached news on the candles |
 | `t` / `T` | radar | switch between the last 24 and 4 hours |
 | `t` / `T` | everywhere else | cycle candle interval presets forward / back (each interval with a matching history window; the list is configurable as `[chart] presets`) |
 | `r` | everywhere | refresh prices and visible data; Calendar refreshes macro and both corporate windows |
@@ -1099,7 +1123,8 @@ defaults. API keys can also come from env vars, which win over the config:
 | `}` / `{` | everywhere | next / previous color preset (session-only until Save) |
 | `s` | everywhere | settings |
 | `?` | everywhere | help overlay: every action with its current keys |
-| `q` / `Esc` / `Ctrl-C` | everywhere | quit |
+| `Esc` | everywhere | close what is open; in Split, go back from the news to the tickers; otherwise quit |
+| `q` / `Ctrl-C` | everywhere | quit |
 
 ## A tmux workspace
 

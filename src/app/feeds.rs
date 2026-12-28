@@ -303,25 +303,29 @@ impl App {
         })
     }
 
-    /// Articles behind the current News/Insider view, if fetched. The Split
-    /// strip is read-only and exposes none (v and Enter stay inert there).
+    /// Articles the cursor walks, if fetched: those of the News/Insider
+    /// view, and of the Split strip while the arrows are on it (v and Enter
+    /// stay inert there otherwise).
     pub fn visible_articles(&self) -> Option<&[Article]> {
-        if !ui::VIEWS[self.view_idx].navigates_articles() {
+        if !self.walks_articles() {
             return None;
         }
         let (key, _) = self.active_feed()?;
         self.feeds.get(&key).map(|b| b.articles.as_slice())
     }
 
+    /// The News view in the layout that has the chart above the list.
+    pub(crate) fn news_beside_chart(&self) -> bool {
+        self.view_id() == ui::ViewId::News && self.news_layout == crate::app::NewsLayout::Chart
+    }
+
     /// The article the chart should single out: the one open in the News
-    /// card while the chart layout shows the two together. None anywhere
-    /// else, so the Chart and Split views keep their plain marks.
+    /// card while the chart layout shows the two together, or the one the
+    /// arrows are on in Split. None anywhere else, so the Chart view keeps
+    /// its plain marks.
     pub(crate) fn chart_focus(&self, symbol: &str) -> Option<String> {
-        if self.view_id() != ui::ViewId::News
-            || self.news_layout != crate::app::NewsLayout::Chart
-            || !self.news_scope.is_ticker()
-            || self.selected_symbol() != symbol
-        {
+        let beside_chart = self.split_news || self.news_beside_chart();
+        if !beside_chart || !self.news_scope.is_ticker() || self.selected_symbol() != symbol {
             return None;
         }
         self.visible_articles()?
@@ -420,10 +424,9 @@ impl App {
                 let collapse = self.collapse_news && is_groupable_news(&key);
                 // Read before the bundle is borrowed: a merge into the feed
                 // under the reader's cursor has to move the cursor with it.
-                // The Split strip shows a feed but navigates nothing, so it
-                // has no cursor to move.
-                let active = ui::VIEWS[self.view_idx]
-                    .navigates_articles()
+                // The Split strip has one only while the arrows are on it.
+                let active = self
+                    .walks_articles()
                     .then(|| self.active_feed().map(|(k, _)| k))
                     .flatten();
                 match self.feeds.get_mut(&key) {
@@ -777,8 +780,8 @@ impl App {
         }
         // A head fetch replaces the whole bundle, dropping loaded pages and
         // the reader's place, so it waits until the reader is back at the top
-        // row (missing bundles fetch regardless; the Split strip has no
-        // selection and stays at 0). A changed filter is the exception: page
+        // row (missing bundles fetch regardless; the Split strip is at 0
+        // whenever the arrows are not on it). A changed filter is the exception: page
         // 1 of the new filter is exactly what the user asked for.
         let at_top = self.news_selected == 0;
         let ttl = self.alphai_ttl;
@@ -1040,8 +1043,8 @@ impl App {
     /// user-driven, one request per keypress at most; the shared `inflight`
     /// key also blocks a concurrent TTL refetch of the same feed).
     pub(super) fn request_more_articles(&mut self) {
-        // Only views that navigate articles page; the Split strip never does.
-        if !ui::VIEWS[self.view_idx].navigates_articles() {
+        // Only a list with the cursor on it pages.
+        if !self.walks_articles() {
             return;
         }
         let Some((key, kind)) = self.active_feed() else {
@@ -1161,11 +1164,11 @@ impl App {
     }
 
     /// The row under the cursor counts as read: called on every frame from
-    /// `ui::draw`, it retires the row's unseen marker. Views that do not
-    /// navigate articles (the Split strip) have no cursor and never clear
-    /// markers.
+    /// `ui::draw`, it retires the row's unseen marker. Where nothing walks the
+    /// articles (the Split strip without the arrows) there is no cursor and
+    /// no marker is cleared.
     pub(crate) fn mark_selected_seen(&mut self) {
-        if !ui::VIEWS[self.view_idx].navigates_articles() {
+        if !self.walks_articles() {
             return;
         }
         let Some((key, _)) = self.active_feed() else {

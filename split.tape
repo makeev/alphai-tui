@@ -1,8 +1,10 @@
 # Shoots assets/split.png, the desk that Split opens on: the chart, the
 # selected ticker's news in a column of its own and the watchlist, with the
-# top story open under a short list. Run `vhs split.tape` from the repo root
-# after `cargo build --release`, with an AlphAI key configured. One take is
-# three price requests and three AlphAI ones.
+# top story open under a short list. The arrows are on the news, so the chart
+# marks the selected story; pick one with a high score by the count of Down.
+# Run `vhs split.tape` from the repo root after `cargo build --release`, with
+# an AlphAI key configured. One take is three price requests and three AlphAI
+# ones.
 #
 # 2400x1500 at font size 24 gives a 161x50 terminal, tall enough for the top
 # story. The window is hourly bars, so that both sessions and the news marks
@@ -31,6 +33,10 @@ Enter
 Type "env -u NO_COLOR ./target/release/alphai-tui --config /tmp/alphaisplit.toml --hide-source --theme dracula --source yahoo --every 900 --range 1mo --interval 60m AAPL TSLA AMZN"
 Enter
 Sleep 12s
+Left
+Sleep 500ms
+Down 7
+Sleep 2s
 Show
 Sleep 1s
 Screenshot assets/split.png

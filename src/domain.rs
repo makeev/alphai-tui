@@ -348,7 +348,7 @@ impl Candle {
     /// The bar's trading bounds and whether it takes extended-hours prints.
     /// US daily bars can be stamped at midnight or at the opening bell.
     /// Elsewhere the provider's bar start anchors the requested interval.
-    fn trading_bounds(
+    pub(crate) fn trading_bounds(
         &self,
         symbol: &str,
         interval: Interval,

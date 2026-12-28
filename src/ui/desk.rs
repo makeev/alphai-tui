@@ -26,8 +26,8 @@ use crate::portfolio::{self, fmt_signed};
 use crate::theme::Theme;
 use crate::ui::article::{self, Card};
 use crate::ui::chart::move_color;
-use crate::ui::hits::{ListKind, Scroll};
-use crate::ui::{calendar, chart, ellipsize, keycap, news, overview, radar, summary};
+use crate::ui::hits::{ListKind, Press, Scroll};
+use crate::ui::{calendar, chart, ellipsize, keycap, news, overview, radar, split, summary};
 
 /// Under this the three columns are too narrow to read, and the overview's
 /// table says more.
@@ -62,13 +62,43 @@ pub(crate) fn render_desk(f: &mut Frame, area: Rect, app: &mut App, now: DateTim
     ])
     .areas(body);
     app.overview_bare = false;
+    split::place_strip(app, true);
     let buttons = chart::render_chart(f, chart_area, app);
     app.hits.buttons.extend(buttons);
     render_news(f, news_area, app, now);
+    if app.desk_card {
+        return render_story(f, list_area, app);
+    }
     let left = render_cards(f, list_area, app, now);
     if left.height > 0 {
         render_top_story(f, left, app);
     }
+}
+
+/// The story under the cursor in the tickers' column: over the screen the
+/// card would hide the bar it is there to explain.
+fn render_story(f: &mut Frame, area: Rect, app: &mut App) {
+    let theme = app.theme;
+    let symbol = app.selected_symbol().to_string();
+    let article = app
+        .visible_articles()
+        .and_then(|list| list.get(app.news_selected));
+    let card = article.map(|article| Card {
+        article,
+        symbol: &symbol,
+        earnings: app.find_earnings_by_uid(&article.original.uid),
+        extra: None,
+        pages: app.article_pages(article),
+    });
+    let hint = [
+        ("pgup/pgdn", "scroll", None),
+        ("v", "close", Some(Press::Action(Action::Card))),
+    ];
+    let mut scroll = app.card_scroll;
+    let drawn = article::render_pane(f, area, card, &hint, &mut scroll, &theme);
+    drawn.record(&mut app.hits);
+    app.card_scroll = scroll;
+    app.hits.scrolls.push((area, Scroll::Card));
 }
 
 /// The story to open under the watchlist, by its row in the feed: the one
@@ -123,8 +153,8 @@ fn render_top_story(f: &mut Frame, area: Rect, app: &mut App) {
     drawn.record(&mut app.hits);
     app.top_story = TopStory { uid, scroll };
     app.hits.scrolls.push((area, Scroll::TopStory));
-    // The title and the source open their pages; the rest of the card opens
-    // the story in the News view.
+    // The title and the source open their pages; the rest of the card is
+    // the story's row in the news.
     for rect in theme.panel().inner(area).rows() {
         app.hits.list(rect, row, ListKind::NewsStrip);
     }
@@ -247,7 +277,8 @@ fn render_cards(f: &mut Frame, area: Rect, app: &mut App, now: DateTime<Utc>) ->
     ];
     let short = [all[0], all[2]];
     let actions: &[_] = if area.width >= 48 { &all } else { &short };
-    let (block, buttons) = keycap::heading_with_actions(app, area, &heading, actions, true);
+    let (block, buttons) =
+        keycap::heading_with_actions(app, area, &heading, actions, !app.split_news);
     app.hits.buttons.extend(buttons);
     let status = radar::status(app, &App::watchlist_radar_key(), area.width, now);
     let block = block.title_bottom(status.right_aligned());
@@ -288,7 +319,7 @@ fn render_cards(f: &mut Frame, area: Rect, app: &mut App, now: DateTime<Utc>) ->
                 ..inner
             };
             if cursor == Some(i) {
-                let bar = Span::styled("▌", Style::new().fg(theme.accent));
+                let bar = cursor_bar(!app.split_news, &theme);
                 f.render_widget(bar, Rect { width: 1, ..at });
             }
             let text = Rect {
@@ -307,6 +338,16 @@ fn render_cards(f: &mut Frame, area: Rect, app: &mut App, now: DateTime<Utc>) ->
         }
     }
     left
+}
+
+/// The mark beside the cursor's card or story, lit where the arrows are.
+fn cursor_bar(active: bool, theme: &Theme) -> Span<'static> {
+    let style = if active {
+        Style::new().fg(theme.accent)
+    } else {
+        theme.faint()
+    };
+    Span::styled("▌", style)
 }
 
 /// How many cards fit from `first` on.
@@ -581,14 +622,46 @@ fn render_news(f: &mut Frame, area: Rect, app: &mut App, now: DateTime<Utc>) {
     let last = last_page(articles.len(), usize::from(inner.height + gap), |i| {
         tell(&articles[i], usize::MAX).len() + usize::from(gap)
     });
-    let first = app.strip.first(&key, articles, last);
+    let mut first = app.strip.first(&key, articles, last);
+    let cursor = app.split_news.then_some(app.news_selected);
+    if cursor.is_some() {
+        let rows: Vec<usize> = articles
+            .iter()
+            .map(|a| tell(a, usize::MAX).len() + usize::from(gap))
+            .collect();
+        first = first_card(&rows, first, cursor, usize::from(inner.height + gap));
+    }
     for (i, a) in articles.iter().enumerate().skip(first) {
         // A headline whose first line has no room would leave its meta line
         // dangling at the bottom.
         if y + 1 >= inner.bottom() {
             break;
         }
-        for line in tell(a, usize::from(inner.bottom() - y - 1)) {
+        let lines = tell(a, usize::from(inner.bottom() - y - 1));
+        if cursor == Some(i) {
+            // The same mark a ticker's card wears, and where the terminal's
+            // own colors leave no tint for it, the age inverted alone.
+            let marked = if theme.selection == Color::Reset {
+                Rect {
+                    y,
+                    height: 1,
+                    width: (a.age(now).width() as u16).min(text.width),
+                    ..text
+                }
+            } else {
+                Rect {
+                    y,
+                    height: lines.len() as u16,
+                    ..inner
+                }
+            };
+            f.buffer_mut().set_style(marked, theme.selected());
+            for row in 0..lines.len() as u16 {
+                let at = Rect::new(inner.x, y + row, 1, 1);
+                f.render_widget(cursor_bar(true, &theme), at);
+            }
+        }
+        for line in lines {
             f.render_widget(
                 Paragraph::new(line),
                 Rect {

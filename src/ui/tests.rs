@@ -10,6 +10,7 @@ mod mouse;
 mod news_collapse;
 mod overview;
 mod radar;
+mod split_news;
 mod summary;
 mod themes;
 mod ticker_search;

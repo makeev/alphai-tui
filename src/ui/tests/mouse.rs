@@ -207,18 +207,50 @@ fn feed_rows_select_then_open_and_the_wheel_never_pages() {
 }
 
 #[test]
-fn split_strip_click_opens_the_news_view_on_that_row() {
+fn split_strip_clicks_select_a_story_and_then_open_it() {
     let (mut app, mut cmds) = news_app(ui::ViewId::Split);
     app.split_layout = crate::app::SplitLayout::Overview;
     draw(&mut app, 160, 40);
     while cmds.try_recv().is_ok() {}
     let strip = list(&app, ListKind::NewsStrip);
-    // The strip has no cursor, so the wheel has nothing to move there.
+    // Every row is on screen, so the wheel has nothing to move there.
     assert!(!wheel(&mut app, strip.area.x, strip.area.y, true));
     assert!(click(&mut app, strip.area.x + 4, strip.area.y + 1));
-    assert_eq!(app.view_id(), ui::ViewId::News);
+    assert_eq!(app.view_id(), ui::ViewId::Split);
+    assert!(app.split_news && !app.article_overlay.open);
     assert_eq!(app.news_selected, 1);
-    assert!(cmds.try_recv().is_err(), "a click requested a feed");
+    // With the arrows there the wheel moves them, inside the loaded rows.
+    draw(&mut app, 160, 40);
+    assert!(wheel(&mut app, strip.area.x, strip.area.y, true));
+    assert_eq!(app.news_selected, 2);
+    assert!(!wheel(&mut app, strip.area.x, strip.area.y, true));
+    assert!(click(&mut app, strip.area.x + 4, strip.area.y + 2));
+    assert!(app.article_overlay.open);
+    assert!(cmds.try_recv().is_err(), "the mouse requested a feed");
+}
+
+/// A click on a ticker takes the arrows back, on the selected one too.
+#[test]
+fn a_click_on_the_watchlist_takes_the_arrows_from_the_news() {
+    let (mut app, _cmds) = news_app(ui::ViewId::Split);
+    for layout in crate::app::SplitLayout::ALL {
+        app.split_layout = layout;
+        draw(&mut app, 160, 40);
+        press(&mut app, KeyCode::Left);
+        press(&mut app, KeyCode::Down);
+        assert_eq!((app.split_news, app.news_selected), (true, 1));
+        draw(&mut app, 160, 40);
+        let (x, y) = match app.hits.cards.first() {
+            Some((card, _)) => (card.x + 3, card.y),
+            None => {
+                let rows = list(&app, ListKind::Watchlist);
+                (rows.area.x + 3, rows.area.y)
+            }
+        };
+        assert!(click(&mut app, x, y));
+        assert_eq!((app.split_news, app.news_selected), (false, 0));
+        assert_eq!(app.selected_symbol(), "AAPL");
+    }
 }
 
 #[test]

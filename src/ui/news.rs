@@ -350,6 +350,8 @@ struct NewsTitle<'a> {
     categories: Categories,
     /// The layout switch: the News view only, the Split strip has none.
     layout: Option<NewsLayout>,
+    /// The arrows are on this list: always in the News view.
+    active: bool,
     keys: NewsKeys,
 }
 
@@ -368,6 +370,7 @@ impl NewsTitle<'_> {
             min_score: app.news_min_score,
             categories: app.news_categories,
             layout: layout.then_some(app.news_layout),
+            active: layout || app.split_news,
             keys: NewsKeys {
                 scope: app.keymap.labels(&[Action::CycleScope]),
                 layout: app.keymap.labels(&[Action::CycleLayout]),
@@ -381,9 +384,7 @@ impl NewsTitle<'_> {
     /// the cells of their pills.
     fn panel(&self, area: Rect, theme: &Theme) -> (Block<'static>, Vec<(Rect, Button)>) {
         let (left, right) = self.fitted(area.width, theme);
-        // The News view's list takes the arrow keys; the Split strip,
-        // the one title built without the layout switch, has no cursor.
-        keycap::panel(theme, area, left, right, self.layout.is_some())
+        keycap::panel(theme, area, left, right, self.active)
     }
 
     /// Wide to narrow: the whole scope row before the layout row shrinks,
@@ -628,9 +629,9 @@ pub(super) fn render_connect(f: &mut Frame, area: Rect, app: &mut App, title: &s
     f.render_widget(Paragraph::new(lines).centered(), body);
 }
 
-/// The frame of a cursorless feed panel and the key of the feed to draw in
-/// it. None when there is nothing to list yet, and then what stands in for
-/// the list is already drawn.
+/// The frame of the Split news panel and the key of the feed to draw in it.
+/// None when there is nothing to list yet, and then what stands in for the
+/// list is already drawn.
 pub(crate) fn strip_frame(
     f: &mut Frame,
     area: Rect,
@@ -643,8 +644,7 @@ pub(crate) fn strip_frame(
     let key = app.news_cache_key();
     let symbol = app.selected_symbol().to_string();
     let (block, buttons) = NewsTitle::of(app, &symbol, false).panel(area, &app.theme);
-    // The strip has no cursor of its own, but its scope and score keys
-    // act on its feed.
+    // Its scope and score keys act on its feed with the arrows on it or not.
     app.hits.buttons.extend(buttons);
     if render_gate(f, area, &block, app, &key) {
         return None;
@@ -659,12 +659,30 @@ pub(crate) fn strip_frame(
         );
         return None;
     }
+    // Paging belongs to the cursor, and so does the row that offers it.
+    if !app.split_news {
+        return Some((block, key));
+    }
+    let bundle = &app.feeds[&key];
+    let hint = feed_bottom_hint(
+        bundle.gated,
+        bundle.page_error.as_deref(),
+        bundle.next_cursor.is_some(),
+        app.is_loading(&key),
+        app.news_selected + 1 >= bundle.articles.len(),
+        &app.theme,
+    );
+    let Some(hint) = hint else {
+        return Some((block, key));
+    };
+    let block = block.title_bottom(hint.line.clone());
+    let bottom = area.bottom().saturating_sub(1);
+    hint.record_title(&mut app.hits, area, bottom);
     Some((block, key))
 }
 
 /// Compact news strip for the Split view: the freshest articles for the
-/// current scope, read only. Selection, detail pane and article opening live
-/// in the full News view.
+/// current scope, one line each. The card pane lives in the News view.
 pub fn render_panel(f: &mut Frame, area: Rect, app: &mut App) {
     let Some((block, key)) = strip_frame(f, area, app) else {
         return;
@@ -676,10 +694,16 @@ pub fn render_panel(f: &mut Frame, area: Rect, app: &mut App) {
         .articles
         .len()
         .saturating_sub(usize::from(rows_area.height));
-    let first = app.strip.first(&key, &bundle.articles, last);
+    let mut first = app.strip.first(&key, &bundle.articles, last);
+    let cursor = app.split_news.then_some(app.news_selected);
+    if let Some(cursor) = cursor {
+        let height = usize::from(rows_area.height);
+        first = first.clamp((cursor + 1).saturating_sub(height), cursor);
+    }
 
     let now = Utc::now();
-    // The strip has no cursor, so no marker column to account for.
+    // The cursor is a tint of its row: a marker column would push the rows
+    // aside whenever the arrows come and go.
     let symbol = app.selected_symbol();
     let widths = article_widths(
         scope,
@@ -697,8 +721,16 @@ pub fn render_panel(f: &mut Frame, area: Rect, app: &mut App) {
     let rows: Vec<Row> = bundle
         .articles
         .iter()
+        .enumerate()
         .skip(first)
-        .map(|a| article_row(a, &ctx, app.is_unseen(&key, a)))
+        .map(|(i, a)| {
+            let row = article_row(a, &ctx, app.is_unseen(&key, a));
+            if cursor == Some(i) {
+                row.style(app.theme.selected())
+            } else {
+                row
+            }
+        })
         .collect();
     f.render_widget(Table::new(rows, widths).block(block), area);
     app.hits.list(rows_area, first, ListKind::NewsStrip);
