@@ -1,7 +1,8 @@
 # Runs on every push to main and on every pull request: the test suite on
 # the three operating systems release binaries are built for, plus rustfmt
-# and clippy. The live API smoke tests are #[ignore]d, so nothing here
-# touches the network. Releases are tag-driven and live in release.yml.
+# and clippy, and the tests of the Herdr mod in herdr-app/. The live API
+# smoke tests are #[ignore]d, so nothing here touches the network. Releases
+# are tag-driven and live in release.yml.
 name: CI
 
 on:
@@ -33,6 +34,17 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
+
+  herdr-mod:
+    name: Herdr mod
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Test
+        run: node --test tests/herdr_mod.test.mjs
 
   test:
     name: test (${{ matrix.os }})

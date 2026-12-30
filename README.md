@@ -1214,6 +1214,35 @@ command = "alphai-tui.tab"        # in a tab of its own
 Then run `herdr server reload-config`. Every pane you open is a separate
 alphai-tui, and they all share your key's request allowance.
 
+### In the Herdr app
+
+The newer [Herdr app](https://herdr.dev) is a desktop window with mods in
+place of plugins. The AlphAI mod is a news panel beside your agents: the
+stories about your tickers, scored and marked positive or negative. One
+button puts a question about a story into your agent's input, and you press
+Enter.
+
+![The AlphAI panel in the Herdr app: a story is open on the right and a question about it waits in the agent's input on the left](https://raw.githubusercontent.com/makeev/alphai-tui/main/herdr-app/alphai/preview.png)
+
+Ask an agent in Herdr to add it:
+
+```text
+Add this mod to my Herdr: https://github.com/makeev/alphai-tui/tree/main/herdr-app/alphai
+```
+
+Or copy it yourself on macOS or Linux:
+
+```sh
+git clone --depth 1 https://github.com/makeev/alphai-tui /tmp/alphai-tui
+mkdir -p ~/.config/herdr-app/mods
+cp -R /tmp/alphai-tui/herdr-app/alphai/mods/alphai ~/.config/herdr-app/mods/
+```
+
+Open the command palette and choose `AlphAI: open the panel`. The panel
+uses the AlphAI key from this app's config, or asks for a free
+[AlphAI key](https://alphai.io/account/api-keys?utm_source=herdr&utm_medium=mod&utm_campaign=readme).
+[RECIPE.md](herdr-app/alphai/RECIPE.md) lists what it reads, writes and sends.
+
 ## Data sources
 
 Yahoo provides prices by default, with no API key. Press `s` to switch

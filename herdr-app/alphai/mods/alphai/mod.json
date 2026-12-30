@@ -1,0 +1,9 @@
+{
+  "place": "right",
+  "size": 340,
+  "title": "AlphAI",
+  "palette": [
+    { "title": "AlphAI: open the panel", "command": "pane.split", "args": { "direction": "right", "mod": "alphai" }, "words": "stocks tickers market" },
+    { "title": "AlphAI: refresh the news", "command": "alphai.refresh", "words": "stocks tickers market" }
+  ]
+}
