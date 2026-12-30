@@ -1,0 +1,48 @@
+# Herdr TUI plugin (https://herdr.dev/tui/plugins/): opens alphai-tui next to
+# your coding agents. Install with `herdr plugin install makeev/alphai-tui`.
+id = "alphai-tui"
+name = "AlphAI stocks and news"
+version = "0.49.0"
+description = "Stock charts, a watchlist and scored financial news beside your coding agents. Prices work without a key."
+min_herdr_version = "0.7.5"
+platforms = ["linux", "macos"]
+
+# Downloads the release binary for this platform and checks its SHA-256.
+[[build]]
+command = ["sh", "herdr/fetch.sh"]
+
+# herdr/run.sh starts the alphai-tui on your PATH, or the downloaded one.
+[[panes]]
+id = "desk"
+title = "AlphAI"
+placement = "split"
+command = ["sh", "herdr/run.sh"]
+
+[[panes]]
+id = "tab"
+title = "AlphAI"
+placement = "tab"
+command = ["sh", "herdr/run.sh", "tab"]
+
+[[panes]]
+id = "glance"
+title = "AlphAI"
+placement = "popup"
+width = "92%"
+height = "90%"
+command = ["sh", "herdr/run.sh"]
+
+[[actions]]
+id = "split"
+title = "AlphAI: open beside this pane"
+command = ["sh", "herdr/open.sh", "desk"]
+
+[[actions]]
+id = "tab"
+title = "AlphAI: open in a tab"
+command = ["sh", "herdr/open.sh", "tab"]
+
+[[actions]]
+id = "popup"
+title = "AlphAI: open over the panes (q closes)"
+command = ["sh", "herdr/open.sh", "glance"]

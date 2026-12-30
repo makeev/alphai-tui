@@ -14,3 +14,6 @@ CLAUDE.md
 
 # per-flavor frames behind assets/themes.webp; shoot-themes.sh remakes them
 assets/themes/
+
+# the binary herdr/fetch.sh downloads for the Herdr plugin
+/herdr/bin/

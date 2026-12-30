@@ -1175,6 +1175,45 @@ get a sourced brief without leaving the terminal.
 
 ![Claude Code next to alphai-tui in tmux: the agent summarizes CRWV insider selling and the week's dominant story while the dashboard shows the candlestick chart and the scored news feed](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/agent.png)
 
+## Inside Herdr
+
+[Herdr](https://herdr.dev/tui/plugins/) runs coding agents in terminal
+panes. As a Herdr TUI plugin, alphai-tui opens beside your agent, in a tab
+of its own, or over the panes for a quick look. `q` closes it and you are
+back at the agent.
+
+```sh
+herdr plugin install makeev/alphai-tui
+```
+
+The plugin works on macOS and Linux with Herdr 0.7.5 or newer. It runs the
+alphai-tui on your `PATH`, or a release binary it downloads and checks while
+installing, and it reads the same config file as everywhere else. Prices need
+no account. For news, press `s` in the pane and paste a free
+[AlphAI key](https://alphai.io/account/api-keys?utm_source=herdr&utm_medium=plugin).
+
+Bind the actions you want in `~/.config/herdr/config.toml`:
+
+```ini
+[[keys.command]]
+key = "prefix+a"
+type = "plugin_action"
+command = "alphai-tui.split"      # beside the current pane
+
+[[keys.command]]
+key = "prefix+shift+a"
+type = "plugin_action"
+command = "alphai-tui.popup"      # over the panes, q closes
+
+[[keys.command]]
+key = "prefix+t"
+type = "plugin_action"
+command = "alphai-tui.tab"        # in a tab of its own
+```
+
+Then run `herdr server reload-config`. Every pane you open is a separate
+alphai-tui, and they all share your key's request allowance.
+
 ## Data sources
 
 Yahoo provides prices by default, with no API key. Press `s` to switch
