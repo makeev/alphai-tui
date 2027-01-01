@@ -69,7 +69,7 @@ visible across views. The screenshots use the `dracula` preset.
 | Access | Views |
 | --- | --- |
 | No key needed | [1 Split](#1-split-the-default-view) · [3 Table](#3-table-the-watchlist-full-width) · [4 Chart](#4-chart-candles-averages-volume-rsi) · [7 Summary](#7-summary-the-whole-watchlist-at-once) · [8 Portfolio](#8-portfolio-what-you-hold-and-what-it-did) |
-| Free AlphAI key | [2 News](#2-news-the-story-and-what-it-means) · [5 Insider](#5-insider-what-the-people-inside-the-company-did) · [6 Earnings](#6-earnings-the-filing-read) · [9 Calendar](#9-calendar-reports-and-macro-releases) · [0 Radar](#0-radar-who-is-in-the-news-more-than-usual) |
+| Free AlphAI key | [7 Morning Brief](#morning-brief) · [2 News](#2-news-the-story-and-what-it-means) · [5 Insider](#5-insider-what-the-people-inside-the-company-did) · [6 Earnings](#6-earnings-the-filing-read) · [9 Calendar](#9-calendar-reports-and-macro-releases) · [0 Radar](#0-radar-who-is-in-the-news-more-than-usual) |
 
 ### 1 Split: the default view
 
@@ -464,8 +464,34 @@ release and the watchlist's reports due within the week.
 `x` cycles the layouts and `f` orders the tickers as the watchlist does or
 by the day's move, biggest gain first; both are pills on the right of the
 day's line, a click away. `↑` `↓` walk the tickers in the order on screen.
-Everything here comes from what the app already holds, so the view costs no
-request; a report date shows once the Calendar has looked it up.
+These three layouts use data the app already has. A report date shows
+once the Calendar has looked it up.
+
+#### Morning Brief
+
+![Morning Brief with a sample portfolio, a watchlist of six tickers and a news story marked on the NVDA chart](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/brief.png)
+
+Press `7`, then `B` (Shift+B), or click **brief**. The brief brings together
+the top stories and SEC filings for your watchlist over the last 24 hours,
+plus the next confirmed earnings date for each company that has one. The
+time at the top is when AlphAI made the snapshot, in New York time. If you
+have positions, the app calculates the day's gain or loss on your computer.
+
+- Move with `↑` `↓` or click a row. The story opens beside its price chart.
+  A diamond marks the bar the story came out in, or the next bar if the
+  market was closed. If the chart has no such bar yet, the border says so.
+  On small screens the text takes priority over the chart.
+- Jump between news, filings and dates with `←` `→`. Scroll the text with
+  `PgUp` `PgDn`. `Enter` opens the article or the SEC filing in your browser.
+  `Esc` or `B` takes you back to your Summary layout.
+- The brief needs a free AlphAI key. One request covers up to 100 distinct
+  supported watchlist symbols. It sends no position sizes or purchase prices.
+  The brief flags unknown symbols and says when a section contains only
+  the top results. Reading it costs no more requests. Reopening it within
+  five minutes reuses the snapshot by default (`[ui] alphai_ttl_secs`).
+  Press `r` for a fresh snapshot, after editing your watchlist or to retry
+  a failed request. Connecting or switching AlphAI keys with the brief open
+  loads a new snapshot under the new key.
 
 ### 8 Portfolio: what you hold and what it did
 
@@ -1101,6 +1127,11 @@ defaults. API keys can also come from env vars, which win over the config:
 | `x` | news | cycle the layout: chart over the list, stacked, or side-by-side |
 | `x` | insider | switch between the filings and the people |
 | `x` | summary | cycle the layout: cards, heatmap, compare |
+| `B` | summary | open or close Morning Brief |
+| `↑` `↓` / `j` `k` | brief | select a story, filing or earnings date |
+| `←` `→` / `h` `l` | brief | jump between sections |
+| `Enter` / `o` | brief | open the article or SEC filing, or connect AlphAI without a key |
+| `PgUp` `PgDn` | brief | scroll the selected story |
 | `PgUp` `PgDn` | news, split | scroll the article card pane |
 | `PgUp` `PgDn` | earnings | page through the read |
 | `PgUp` `PgDn` | calendar, radar | move ten rows |
@@ -1123,7 +1154,7 @@ defaults. API keys can also come from env vars, which win over the config:
 | `}` / `{` | everywhere | next / previous color preset (session-only until Save) |
 | `s` | everywhere | settings |
 | `?` | everywhere | help overlay: every action with its current keys |
-| `Esc` | everywhere | close what is open; in Split, go back from the news to the tickers; otherwise quit |
+| `Esc` | everywhere | close what is open, including Morning Brief; in Split, go back from the news to the tickers; otherwise quit |
 | `q` / `Ctrl-C` | everywhere | quit |
 
 ## A tmux workspace
@@ -1775,7 +1806,7 @@ The actions: `quit`, `next_view`, `prev_view`, `settings`, `help`,
 `insider_chart`, `chart_style`, `toggle_sma`, `toggle_rsi`,
 `toggle_volume`, `news_markers`, `ma_type`, `next_preset`, `prev_preset`,
 `next_theme`, `prev_theme`, `toggle_bare`, `add_ticker`, `remove_ticker`,
-`position`, `extended_hours`, `categories`, `find_ticker`, `toggle_mouse`, `price_alert`.
+`position`, `extended_hours`, `categories`, `find_ticker`, `toggle_mouse`, `price_alert`, `brief`.
 The `?` help overlay shows this list with the current keys next to it.
 
 Reserved and never remappable: `ctrl-c` (force quit), `esc`, the digits

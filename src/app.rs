@@ -3,6 +3,7 @@
 //! `crate::ui` are stateless renderers over `&mut App`.
 
 mod alerts;
+pub(crate) mod brief;
 mod feeds;
 mod insider;
 mod mouse;
@@ -663,6 +664,7 @@ pub struct App {
     pub news_selected: usize,
     pub news_scope: NewsScope,
     pub news_layout: NewsLayout,
+    pub(crate) brief: brief::Brief,
     pub summary_layout: SummaryLayout,
     pub summary_order: SummaryOrder,
     pub split_layout: SplitLayout,
@@ -888,6 +890,7 @@ impl App {
             news_scope: init.ui.news_scope,
             news_layout: init.ui.news_layout,
             summary_layout: init.ui.summary_layout,
+            brief: Default::default(),
             summary_order: SummaryOrder::default(),
             split_layout: init.ui.split_layout,
             collapse_news: init.ui.collapse_news,
@@ -1300,6 +1303,10 @@ impl App {
             return self.handle_category_key(key);
         }
         if key.code == KeyCode::Esc {
+            if self.in_brief() {
+                self.toggle_brief();
+                return false;
+            }
             // A step back out of the Split news rather than out of the app:
             // that is what the key is pressed for there.
             if self.desk_card {
@@ -1391,6 +1398,9 @@ impl App {
                     ..Default::default()
                 }
             }
+            // While loading, on an error, or on an empty brief there is
+            // no event whose ticker the reader could mean to remove.
+            Action::RemoveTicker if self.in_brief() && self.brief.item().is_none() => {}
             Action::RemoveTicker => self.remove_selected_symbol(),
             Action::Position => self.open_position_prompt(),
             Action::PriceAlert => self.open_alert_prompt(),
@@ -1409,7 +1419,8 @@ impl App {
             Action::Refresh => self.manual_refresh(),
             Action::Open
                 if !self.alphai_enabled
-                    && (self.view_id() == ui::ViewId::Split
+                    && (self.in_brief()
+                        || self.view_id() == ui::ViewId::Split
                         || ui::VIEWS[self.view_idx].requires_alphai()) =>
             {
                 self.prompt = Prompt {
@@ -1449,6 +1460,26 @@ impl App {
                             scroll: 0,
                         });
             }
+            // The brief is separate from the three local layouts. Cycling them
+            // never asks AlphAI for a watchlist.
+            Action::Brief if summary_view => self.toggle_brief(),
+            Action::Up if self.in_brief() => self.brief.step(-1),
+            Action::Down if self.in_brief() => self.brief.step(1),
+            Action::Left | Action::Right if self.in_brief() => {
+                self.brief.section(action == Action::Right)
+            }
+            Action::PageUp if self.in_brief() => {
+                self.brief.scroll = self.brief.scroll.saturating_sub(5)
+            }
+            Action::PageDown if self.in_brief() => {
+                self.brief.scroll = self.brief.scroll.saturating_add(5)
+            }
+            Action::Open if self.in_brief() => {
+                if let Some(url) = self.brief_url() {
+                    open_url(&url);
+                }
+            }
+            Action::CycleLayout | Action::CycleScope if self.in_brief() => self.toggle_brief(),
             // Summary: x picks the layout, f the order; the cursor walks the
             // tickers in the order on screen.
             Action::CycleLayout if split_view => {
@@ -1736,6 +1767,11 @@ impl App {
     }
 
     pub(crate) fn focused_symbol(&self) -> String {
+        if self.in_brief()
+            && let Some(ticker) = self.brief.item().and_then(|row| row.ticker(&self.symbols))
+        {
+            return ticker.to_owned();
+        }
         if self.view_id() == ui::ViewId::Earnings {
             return self.earnings_symbol().to_string();
         }
@@ -1897,6 +1933,7 @@ impl App {
             return Err(format!("{symbol} is already on the watchlist"));
         }
         self.symbols.push(symbol.clone());
+        self.brief_watchlist_changed();
         self.sync_shared_symbols();
         self.select_symbol(self.symbols.len() - 1);
         self.refresh.notify_one();
@@ -1916,6 +1953,7 @@ impl App {
             return;
         };
         let gone = self.symbols.remove(idx);
+        self.brief_watchlist_changed();
         if !self.symbols.contains(&gone) {
             // The watchlist's readings count and list what is watched.
             for window in alphai::RadarWindow::ALL {
@@ -1948,6 +1986,9 @@ impl App {
     /// In Portfolio, show the matching holding or chart an unheld ticker;
     /// in Radar, its row or, with none in the reading, its chart.
     fn choose_watchlist_row(&mut self, idx: usize) {
+        if self.in_brief() {
+            self.toggle_brief();
+        }
         self.leave_split_news();
         if self.view_id() == ui::ViewId::Radar
             && let Some(slot) = self.radar_slot()
@@ -2161,6 +2202,10 @@ impl App {
                 if self.off_watchlist.is_some() {
                     self.select_symbol(self.selected);
                 }
+            } else if self.in_brief() {
+                if let Some(symbol) = self.brief.item().and_then(|row| row.ticker(&self.symbols)) {
+                    self.follow_ticker(symbol.to_owned());
+                }
             } else if self.view_id() == ViewId::Portfolio {
                 // The initial row counts too, even without a cursor move.
                 self.follow_portfolio_row();
@@ -2187,6 +2232,7 @@ impl App {
                 self.select_symbol(self.selected);
             }
             self.leave_split_news();
+            self.brief.open = false;
             self.view_idx = idx;
             self.news_selected = 0;
             self.card_scroll = 0;
@@ -2575,8 +2621,10 @@ pub fn open_url(url: &str) {
     let mut cmd = std::process::Command::new("xdg-open");
     #[cfg(target_os = "windows")]
     let mut cmd = {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", ""]);
+        // Pass the publisher URL straight to the protocol handler. A query
+        // string can contain characters that cmd.exe interprets as commands.
+        let mut c = std::process::Command::new("rundll32.exe");
+        c.arg("url.dll,FileProtocolHandler");
         c
     };
     let _ = cmd

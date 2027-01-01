@@ -1,0 +1,229 @@
+//! An explicit visit to the brief asks once. A slow reader can leave it on
+//! screen all day without spending another request, even after the TTL.
+
+use std::time::Instant;
+
+use super::{App, web_page};
+use crate::alphai::{
+    self,
+    brief::{self, EarningsDate, Event, Snapshot},
+};
+use crate::ui::ViewId;
+
+#[derive(Default)]
+pub(crate) struct Brief {
+    pub open: bool,
+    pub data: Option<Box<Snapshot>>,
+    pub selected: usize,
+    pub list_top: usize,
+    pub scroll: u16,
+    // The local spellings we asked about. The server may merge share classes.
+    asked: Vec<String>,
+    fetched: Option<Instant>,
+    requested: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Item<'a> {
+    Story(&'a Event),
+    Filing(&'a Event),
+    Earnings(&'a EarningsDate),
+}
+
+impl<'a> Item<'a> {
+    pub fn event(self) -> Option<&'a Event> {
+        match self {
+            Self::Story(e) | Self::Filing(e) => Some(e),
+            Self::Earnings(_) => None,
+        }
+    }
+
+    pub fn ticker(self, watchlist: &'a [String]) -> Option<&'a str> {
+        match self {
+            Self::Earnings(e) => watchlist
+                .iter()
+                .find(|t| **t == e.ticker)
+                .map(String::as_str),
+            Self::Story(e) | Self::Filing(e) => e.ticker(watchlist),
+        }
+    }
+
+    // An article id distinguishes individual transactions in the same filing.
+    fn same(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Earnings(a), Self::Earnings(b)) => {
+                a.ticker == b.ticker && a.report_date == b.report_date
+            }
+            (Self::Story(a), Self::Story(b)) | (Self::Filing(a), Self::Filing(b)) => {
+                !a.uid.is_empty() && a.uid == b.uid
+            }
+            _ => false,
+        }
+    }
+}
+
+pub(crate) fn items(data: &Snapshot) -> impl Iterator<Item = Item<'_>> {
+    data.events
+        .iter()
+        .map(Item::Story)
+        .chain(data.filings.iter().map(Item::Filing))
+        .chain(data.upcoming_earnings.iter().map(Item::Earnings))
+}
+
+impl Brief {
+    pub fn asked_count(&self) -> usize {
+        self.asked.len()
+    }
+
+    pub fn item(&self) -> Option<Item<'_>> {
+        items(self.data.as_deref()?).nth(self.selected)
+    }
+
+    pub fn select(&mut self, row: usize) {
+        if row != self.selected
+            && self
+                .data
+                .as_deref()
+                .is_some_and(|s| items(s).nth(row).is_some())
+        {
+            self.selected = row;
+            self.scroll = 0;
+        }
+    }
+
+    pub fn step(&mut self, dir: isize) {
+        self.select(self.selected.saturating_add_signed(dir));
+    }
+
+    pub fn section(&mut self, forward: bool) {
+        let Some(s) = &self.data else { return };
+        let news = s.events.len();
+        let filings = s.filings.len();
+        let starts = [
+            (0, news),
+            (news, filings),
+            (news + filings, s.upcoming_earnings.len()),
+        ];
+        let sections: Vec<_> = starts
+            .into_iter()
+            .filter(|(_, n)| *n > 0)
+            .map(|(i, _)| i)
+            .collect();
+        if sections.is_empty() {
+            return;
+        }
+        let current = sections.partition_point(|&i| i <= self.selected) - 1;
+        let step = if forward { 1 } else { sections.len() - 1 };
+        self.select(sections[(current + step) % sections.len()]);
+    }
+}
+
+impl App {
+    pub(crate) fn in_brief(&self) -> bool {
+        self.view_id() == ViewId::Summary && self.brief.open
+    }
+
+    pub(super) fn toggle_brief(&mut self) {
+        self.brief.open = !self.brief.open;
+        self.brief.requested = self.brief.open;
+    }
+
+    /// Adding a price-only symbol or the 101st ticker changes nothing on
+    /// the wire. For a different list wait for r or another explicit visit.
+    pub(super) fn brief_watchlist_changed(&mut self) {
+        if self.brief.asked != brief::askable(&self.symbols) {
+            self.brief = Brief {
+                open: self.brief.open,
+                ..Default::default()
+            };
+            self.alphai_errors.remove(brief::KEY);
+        }
+    }
+
+    pub(crate) fn brief_needs_refresh(&self) -> bool {
+        !self.brief.requested && self.brief.asked.is_empty()
+    }
+
+    pub(super) fn refresh_brief(&mut self) {
+        // After a watchlist edit the outstanding request is for the old
+        // list. Remember the refresh until that response has been discarded.
+        if !self.inflight.contains(brief::KEY) || self.brief.asked.is_empty() {
+            self.alphai_errors.remove(brief::KEY);
+            self.brief.fetched = None;
+            self.brief.requested = true;
+        }
+    }
+
+    pub(super) fn ensure_brief(&mut self, clock: Instant) {
+        if !self.in_brief() || !self.brief.requested || self.inflight.contains(brief::KEY) {
+            return;
+        }
+        self.brief.requested = false;
+        if self.alphai_errors.contains_key(brief::KEY)
+            || self
+                .brief
+                .fetched
+                .is_some_and(|t| clock.saturating_duration_since(t) < self.alphai_ttl)
+        {
+            return;
+        }
+        let tickers = brief::askable(&self.symbols);
+        if !tickers.is_empty() {
+            self.brief.asked.clone_from(&tickers);
+            if self
+                .alphai_tx
+                .send(alphai::Cmd::FetchBrief(tickers))
+                .is_ok()
+            {
+                self.inflight.insert(brief::KEY.into());
+            } else {
+                self.alphai_errors
+                    .insert(brief::KEY.into(), "AlphAI is unavailable".into());
+            }
+        }
+    }
+
+    pub(super) fn apply_brief(
+        &mut self,
+        tickers: Vec<String>,
+        result: Result<Box<Snapshot>, String>,
+    ) {
+        self.inflight.remove(brief::KEY);
+        if tickers != brief::askable(&self.symbols) {
+            return;
+        }
+        self.brief.requested = false;
+        self.brief.asked = tickers;
+        match result {
+            Ok(data) => {
+                self.alphai_errors.remove(brief::KEY);
+                let same = self
+                    .brief
+                    .item()
+                    .and_then(|current| items(&data).position(|row| row.same(current)));
+                if same.is_none() {
+                    self.brief.list_top = 0;
+                    self.brief.scroll = 0;
+                }
+                self.brief.selected = same.unwrap_or(0);
+                self.brief.data = Some(data);
+                self.brief.fetched = Some(Instant::now());
+            }
+            Err(error) => {
+                self.alphai_errors.insert(brief::KEY.into(), error);
+            }
+        }
+    }
+
+    pub(crate) fn brief_url(&self) -> Option<String> {
+        let item = self.brief.item()?;
+        let event = item.event()?;
+        let original = web_page(&event.url);
+        let article = event.alphai_url().as_deref().and_then(web_page);
+        if matches!(item, Item::Filing(_)) || self.config.news_open_original() {
+            original.or(article)
+        } else {
+            article.or(original)
+        }
+    }
+}

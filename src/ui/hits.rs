@@ -26,6 +26,7 @@ pub enum ListKind {
     Portfolio,
     /// The Insider view's people mode: one row per reporting owner.
     People,
+    Brief,
     /// The Radar list, by row of the reading.
     Radar,
     /// Rows of the agenda table, including its separators: the row index
@@ -45,6 +46,7 @@ pub enum Scroll {
     Card,
     /// The top story on the Split desk (`top_story`).
     TopStory,
+    Brief,
     /// The earnings read (`earnings_scroll`).
     Earnings,
 }

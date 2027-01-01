@@ -5,6 +5,23 @@ the crates.io releases; from 0.7.0 on each one is also a git tag and a
 GitHub release with prebuilt binaries. The Homebrew tap, the AUR and the
 apt repository joined later, and carry every version since.
 
+## 0.50.0 - 2027-01-01
+
+- Open Morning Brief with `7`, then `B` (Shift+B). See the top news and
+  SEC filings for your watchlist over the last 24 hours, upcoming confirmed
+  earnings dates and how your portfolio did today.
+- `↑` and `↓` select an event and show its summary and the bar it landed on.
+  `←` and `→` jump between sections. `Esc` returns to your Summary layout.
+- A free AlphAI key covers up to 100 watchlist tickers in one request.
+  The brief stays put until you refresh it with `r` or reopen it after
+  the cache expires. Position sizes and purchase prices stay on your machine.
+- In Split and News, a weekend story can now point to Monday's opening
+  bar even when Friday's close has scrolled out of the chart.
+- On Windows, links with several query parameters now go straight to
+  the system URL handler.
+- On macOS and Linux, run `herdr plugin install makeev/alphai-tui` to
+  open the terminal in a Herdr pane, tab or popup.
+
 ## 0.49.0 - 2026-12-28
 
 - Walk the news without leaving Split. `←` moves the arrows to the

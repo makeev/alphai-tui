@@ -690,7 +690,10 @@ fn render_price_candles(
         .and_then(|uid| {
             app.ticker_articles(symbol)
                 .find(|a| a.original.uid == uid)
-                .map(|a| (a, news_marks::locate(a, visible, drawn.interval, symbol)))
+                .map(|a| {
+                    let spot = news_marks::locate(a, &data.candles, drawn.interval, symbol);
+                    (a, spot.map(|s| s.in_window(cut)))
+                })
         });
     let story_bar = focus.and_then(|(_, spot)| spot?.bar());
     let panel = app.theme.panel();
@@ -900,51 +903,15 @@ fn render_price_candles(
         }
     }
 
-    if app.chart_style == ChartStyle::Line {
-        let mut line = BrailleOverlay::new(plot.width, plot.height);
-        let mut previous = None;
-        for (i, c) in display.iter().enumerate() {
-            let point = (
-                ((xs[i] + body_w / 2 - plot.x) * 2) as i32,
-                scale(c.close, y_lo, y_hi, plot.height as usize * 4) as i32,
-            );
-            if let Some(prev) = previous {
-                line.line(prev, point, dir_color(q, &app.theme));
-            } else {
-                line.dot(point.0, point.1, dir_color(q, &app.theme));
-            }
-            previous = Some(point);
-        }
-        line.blit(buf, plot);
-    } else {
-        for (i, c) in display.iter().enumerate() {
-            let prev_close = (i > 0).then(|| display[i - 1].close);
-            let color = candle_color(c, prev_close, &app.theme);
-            let body_x = xs[i];
-            let wick_x = body_x + body_w / 2;
-            if thin {
-                for (row, ch) in thin_column(c, y_lo, y_hi, plot.height) {
-                    if let Some(cell) = buf.cell_mut((wick_x, plot.y + row)) {
-                        cell.set_char(ch).set_fg(color);
-                    }
-                }
-                continue;
-            }
-            for (row, ch) in candle_column(c, y_lo, y_hi, plot.height) {
-                for x in body_x..body_x + body_w {
-                    // Wick glyphs only in the center column; the rest of the body
-                    // width shows body halves alone.
-                    let ch = if x == wick_x { ch } else { body_only(ch) };
-                    if ch == ' ' {
-                        continue;
-                    }
-                    if let Some(cell) = buf.cell_mut((x, plot.y + row)) {
-                        cell.set_char(ch).set_fg(color);
-                    }
-                }
-            }
-        }
-    }
+    draw_prices(
+        buf,
+        plot,
+        app,
+        &display,
+        (&xs, body_w),
+        (y_lo, y_hi),
+        dir_color(q, &app.theme),
+    );
 
     // SMA overlay: connected braille lines threading between candles (bodies
     // win shared cells). Slow first so the fast line wins where they cross.
@@ -1102,6 +1069,66 @@ fn render_price_candles(
     })
 }
 
+/// The same bars in the full chart and the compact chart around a Brief
+/// event. Keep the line's color separate: a historical window can move in
+/// the opposite direction to the live quote.
+pub(super) fn draw_prices(
+    buf: &mut ratatui::buffer::Buffer,
+    plot: Rect,
+    app: &App,
+    display: &[Candle],
+    (xs, body_w): (&[u16], u16),
+    (y_lo, y_hi): (f64, f64),
+    line_color: Color,
+) {
+    if app.chart_style == ChartStyle::Line {
+        let mut line = BrailleOverlay::new(plot.width, plot.height);
+        let mut previous = None;
+        for (i, c) in display.iter().enumerate() {
+            let point = (
+                ((xs[i] + body_w / 2 - plot.x) * 2) as i32,
+                scale(c.close, y_lo, y_hi, plot.height as usize * 4) as i32,
+            );
+            if let Some(prev) = previous {
+                line.line(prev, point, line_color);
+            } else {
+                line.dot(point.0, point.1, line_color);
+            }
+            previous = Some(point);
+        }
+        line.blit(buf, plot);
+    } else {
+        let thin = app.candle_body == CandleBody::Thin;
+        for (i, c) in display.iter().enumerate() {
+            let prev_close = (i > 0).then(|| display[i - 1].close);
+            let color = candle_color(c, prev_close, &app.theme);
+            let body_x = xs[i];
+            let wick_x = body_x + body_w / 2;
+            if thin {
+                for (row, ch) in thin_column(c, y_lo, y_hi, plot.height) {
+                    if let Some(cell) = buf.cell_mut((wick_x, plot.y + row)) {
+                        cell.set_char(ch).set_fg(color);
+                    }
+                }
+                continue;
+            }
+            for (row, ch) in candle_column(c, y_lo, y_hi, plot.height) {
+                for x in body_x..body_x + body_w {
+                    // Wick glyphs only in the center column; the rest of the body
+                    // width shows body halves alone.
+                    let ch = if x == wick_x { ch } else { body_only(ch) };
+                    if ch == ' ' {
+                        continue;
+                    }
+                    if let Some(cell) = buf.cell_mut((x, plot.y + row)) {
+                        cell.set_char(ch).set_fg(color);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Time left in the newest bar, `m:ss` (`h:mm:ss` from an hour up), while
 /// `now` falls inside that bar's own interval: the bar the live quote keeps
 /// redrawing. A US listing's bar ends with its session at the latest (the
@@ -1130,7 +1157,7 @@ fn bar_countdown(last: &Candle, interval: Interval, symbol: &str, now: i64) -> O
 }
 
 /// Price -> subrow index in `[0, sub_rows)`, 0 = top.
-fn scale(v: f64, y_lo: f64, y_hi: f64, sub_rows: usize) -> usize {
+pub(super) fn scale(v: f64, y_lo: f64, y_hi: f64, sub_rows: usize) -> usize {
     (((y_hi - v) / (y_hi - y_lo) * sub_rows as f64) as usize).min(sub_rows - 1)
 }
 
@@ -1146,7 +1173,7 @@ fn newest_that_fit(len: usize, max: usize) -> std::ops::Range<usize> {
 /// share one and the chart stands still between them. The bar is in the
 /// middle third, or further left where the history starts, and what came
 /// after it always has a third of the plot at least.
-fn window_on(len: usize, max: usize, at: usize) -> std::ops::Range<usize> {
+pub(super) fn window_on(len: usize, max: usize, at: usize) -> std::ops::Range<usize> {
     let third = (max / 3).max(1);
     let start = (at / third).saturating_sub(1) * third;
     // A plot of one bar shows that very bar.
@@ -1158,7 +1185,7 @@ fn window_on(len: usize, max: usize, at: usize) -> std::ops::Range<usize> {
 /// Vertical span of the plot: the candles' lows and highs, the reference
 /// line and the last-price marker (the quote can be fresher than the last
 /// candle, and the marker must stay on screen), padded off the frame.
-fn y_range(candles: &[Candle], reference: Option<f64>, marker: f64) -> (f64, f64) {
+pub(super) fn y_range(candles: &[Candle], reference: Option<f64>, marker: f64) -> (f64, f64) {
     let (mut lo, mut hi) = candles
         .iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| {

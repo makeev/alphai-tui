@@ -54,11 +54,12 @@ pub enum Action {
     FindTicker,
     ToggleMouse,
     PriceAlert,
+    Brief,
 }
 
 /// Every action with its snake_case config name, the single source of truth
 /// for `[keybindings]` parsing and for the coverage test.
-pub const ACTIONS: [(Action, &str); 38] = [
+pub const ACTIONS: [(Action, &str); 39] = [
     (Action::Quit, "quit"),
     (Action::NextView, "next_view"),
     (Action::PrevView, "prev_view"),
@@ -97,6 +98,7 @@ pub const ACTIONS: [(Action, &str); 38] = [
     (Action::FindTicker, "find_ticker"),
     (Action::ToggleMouse, "toggle_mouse"),
     (Action::PriceAlert, "price_alert"),
+    (Action::Brief, "brief"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,6 +193,7 @@ fn default_keys(action: Action) -> Vec<KeyCombo> {
         // Shift-M for Mouse, like E and C: m is the average overlays.
         Action::ToggleMouse => vec![ch('M')],
         Action::PriceAlert => vec![ch('A')],
+        Action::Brief => vec![ch('B')],
     }
 }
 

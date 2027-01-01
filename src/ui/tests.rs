@@ -1,4 +1,5 @@
 mod alerts;
+mod brief;
 mod calendar;
 mod design;
 mod desk;
@@ -344,7 +345,7 @@ fn panels(screen: &str) -> &str {
     screen.find('╭').map_or(screen, |at| &screen[at..])
 }
 
-fn fake_app() -> App {
+pub(super) fn fake_app() -> App {
     let mut app = empty_app(vec!["AAPL".into(), "MSFT".into()]);
     for (symbol, base) in [("AAPL", 200.0), ("MSFT", 400.0)] {
         let candles: Vec<Candle> = (0..30)

@@ -73,6 +73,7 @@ fn is_groupable_news(key: &str) -> bool {
         && !key.starts_with("ev:")
         && !key.starts_with("earn:")
         && !key.starts_with("radar:")
+        && key != alphai::brief::KEY
         && key != alphai::CALENDAR_KEY
         && key != alphai::TRENDING_KEY
 }
@@ -635,6 +636,7 @@ impl App {
                     self.reports_arrived(&identity);
                 }
             }
+            alphai::Event::Brief { tickers, result } => self.apply_brief(tickers, result),
             alphai::Event::Radar { request, mut data } => {
                 let key = request.key();
                 data.spell_as(&self.polled_symbols());
@@ -715,6 +717,7 @@ impl App {
         }
         // The reading goes first: it is the one request that fills a line
         // for every ticker on screen.
+        self.ensure_brief(clock);
         self.ensure_radar(clock);
         if !self.selected_symbol().is_empty() {
             self.ensure_feed_data(clock);
@@ -1003,6 +1006,11 @@ impl App {
         self.feed_seen.clear();
         self.earnings.clear();
         self.radar.clear();
+        let reopen = self.in_brief();
+        self.brief = Default::default();
+        if reopen {
+            self.toggle_brief();
+        }
         self.calendar = None;
         self.calendar_refresh_requested = false;
         self.report_calendar = Default::default();
@@ -1104,6 +1112,10 @@ impl App {
     /// `feed_seen` stays: the refetch marks what is actually new.
     pub(super) fn manual_refresh(&mut self) {
         self.refresh.notify_one();
+        if self.in_brief() {
+            self.refresh_brief();
+            return;
+        }
         if let Some((scope, window)) = self.radar_shown() {
             let key = alphai::radar_key(scope, window);
             // The reading stays on screen until the new one lands. In the

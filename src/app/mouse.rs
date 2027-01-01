@@ -108,6 +108,7 @@ impl App {
         }
         if let Some(kind) = self.hits.scroll_at(pos) {
             match kind {
+                Scroll::Brief => self.brief.scroll = text(self.brief.scroll),
                 Scroll::Card => self.card_scroll = text(self.card_scroll),
                 Scroll::TopStory => self.top_story.scroll = text(self.top_story.scroll),
                 Scroll::Earnings => self.earnings_scroll = text(self.earnings_scroll),
@@ -142,6 +143,10 @@ impl App {
                     let before = self.insider_person;
                     self.move_insider_person(dir.into());
                     before != self.insider_person
+                }
+                ListKind::Brief => {
+                    self.brief.step(dir.into());
+                    true
                 }
                 ListKind::Radar => {
                     let before = self.radar_row();
@@ -432,6 +437,10 @@ impl App {
                     return self.open_again(Action::Open);
                 }
                 self.insider_person = row;
+                true
+            }
+            ListKind::Brief => {
+                self.brief.select(row);
                 true
             }
             ListKind::Radar => {

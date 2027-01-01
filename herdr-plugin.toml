@@ -2,7 +2,7 @@
 # your coding agents. Install with `herdr plugin install makeev/alphai-tui`.
 id = "alphai-tui"
 name = "AlphAI stocks and news"
-version = "0.49.0"
+version = "0.50.0"
 description = "Stock charts, a watchlist and scored financial news beside your coding agents. Prices work without a key."
 min_herdr_version = "0.7.5"
 platforms = ["linux", "macos"]

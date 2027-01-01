@@ -61,6 +61,16 @@ pub(crate) enum Spot {
 }
 
 impl Spot {
+    /// Locate against all loaded bars before trimming. A story in the gap
+    /// after Friday's close can still point at Monday's first visible bar.
+    pub(super) fn in_window(self, cut: usize) -> Self {
+        match self {
+            Self::Bar(i) => i.checked_sub(cut).map_or(Self::Older, Self::Bar),
+            Self::Next(i) => i.checked_sub(cut).map_or(Self::Older, Self::Next),
+            other => other,
+        }
+    }
+
     pub(crate) fn bar(self) -> Option<usize> {
         match self {
             Self::Bar(i) | Self::Next(i) => Some(i),
@@ -85,7 +95,7 @@ impl Spot {
 /// When a bar stops trading: its interval, cut by the end of its session.
 /// An hourly bar opened at 15:30 is over at the closing bell, and a daily
 /// one does not reach into the next morning.
-fn end(bar: &Candle, interval: Interval, symbol: &str) -> i64 {
+pub(super) fn end(bar: &Candle, interval: Interval, symbol: &str) -> i64 {
     bar.trading_bounds(symbol, interval).map_or_else(
         || bar.ts.saturating_add(interval.secs()),
         |(bounds, _)| bounds.end,
@@ -99,7 +109,16 @@ pub(crate) fn locate(
     interval: Interval,
     symbol: &str,
 ) -> Option<Spot> {
-    let ts = a.published()?.timestamp();
+    locate_at(a.published()?.timestamp(), candles, interval, symbol)
+}
+
+/// Brief events carry their own timestamp without a full news article.
+pub(super) fn locate_at(
+    ts: i64,
+    candles: &[Candle],
+    interval: Interval,
+    symbol: &str,
+) -> Option<Spot> {
     let Some(before) = candles.partition_point(|c| c.ts <= ts).checked_sub(1) else {
         return (!candles.is_empty()).then_some(Spot::Older);
     };

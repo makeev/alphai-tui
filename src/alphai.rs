@@ -24,6 +24,7 @@ use crate::category::Categories;
 use crate::insider_decision::InsiderDecision;
 use crate::poller::SourceEvent;
 
+pub mod brief;
 pub mod earnings_calendar;
 pub mod radar;
 pub use earnings_calendar::{ReportEvent, ReportRequest, ReportStatus};
@@ -481,6 +482,26 @@ impl Client {
         }
         self.get_json("/api/signals/snapshot/", &query).await
     }
+
+    /// One ranked snapshot for the local watchlist. No saved list, positions
+    /// or prices are involved, and there is no second page.
+    async fn brief(&self, tickers: &[String]) -> Result<brief::Snapshot> {
+        anyhow::ensure!(
+            !tickers.is_empty() && brief::askable(tickers) == tickers,
+            "brief needs 1 to 100 distinct tickers"
+        );
+        let snapshot: brief::Snapshot = self
+            .get_json(
+                "/api/news/brief/",
+                &[
+                    ("tickers", &tickers.join(",")),
+                    ("hours", "24"),
+                    ("limit", "20"),
+                ],
+            )
+            .await?;
+        snapshot.validate(tickers)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -594,6 +615,8 @@ pub enum Cmd {
     FetchReportCalendar(ReportRequest),
     /// Fetch a Radar reading (cached under `RadarRequest::key`).
     FetchRadar(RadarRequest),
+    /// A snapshot on demand, for the tickers the reader asked about.
+    FetchBrief(Vec<String>),
     /// Fetch the macro calendar window `[from, to)`, dates as `YYYY-MM-DD`.
     FetchCalendar {
         from: String,
@@ -668,6 +691,12 @@ pub enum Event {
     Radar {
         request: RadarRequest,
         data: Box<radar::Snapshot>,
+    },
+    /// Echo the watchlist even on error so a stale failure cannot block a
+    /// different list.
+    Brief {
+        tickers: Vec<String>,
+        result: Result<Box<brief::Snapshot>, String>,
     },
     /// `key` matches the cache key of the fetch that failed.
     Error { key: String, error: String },
@@ -1053,6 +1082,20 @@ pub async fn run(
                         error: format!("{e:#}"),
                     },
                 };
+                if tx.send(SourceEvent::Alphai(event)).is_err() {
+                    return;
+                }
+            }
+            Cmd::FetchBrief(tickers) => {
+                let result = match &client {
+                    Some(client) => client
+                        .brief(&tickers)
+                        .await
+                        .map(Box::new)
+                        .map_err(|e| format!("{e:#}")),
+                    None => Err("no AlphAI API key configured".into()),
+                };
+                let event = Event::Brief { tickers, result };
                 if tx.send(SourceEvent::Alphai(event)).is_err() {
                     return;
                 }

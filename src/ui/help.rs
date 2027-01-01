@@ -59,6 +59,7 @@ static BY_VIEW: &[Row] = &[
     Row::Group("Feeds & layouts"),
     Row::Act(Action::CycleScope, "cycle scope, filter or order"),
     Row::Act(Action::CycleLayout, "Split/News/Insider/Summary layout"),
+    Row::Act(Action::Brief, "Morning Brief in Summary"),
     Row::Act(Action::ScoreUp, "raise the minimum feed score"),
     Row::Act(Action::ScoreDown, "lower the minimum feed score"),
     Row::Act(Action::Categories, "choose news categories"),

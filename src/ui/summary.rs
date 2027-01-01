@@ -13,8 +13,8 @@
 //!
 //! `f` orders the tickers as the watchlist does or by the day's move. The
 //! page follows the cursor rather than carrying a scroll offset of its own:
-//! ↑↓ walk the tickers in the order on screen. Everything here comes from
-//! data the app already holds, so the view costs no request.
+//! ↑↓ walk the tickers in the order on screen. These three layouts cost
+//! no request. Only an explicit B opens the separate Morning Brief.
 
 use chrono::{DateTime, Utc};
 use ratatui::Frame;
@@ -62,6 +62,7 @@ static HINTS: &[Hint] = &[
     Hint::act(&[Action::Quit], "quit"),
     Hint::fixed("tab/0-9", "view"),
     Hint::act(&[Action::Up, Action::Down], "select"),
+    Hint::act(&[Action::Brief], "brief"),
     Hint::act(&[Action::PriceAlert], "alert"),
     Hint::act(&[Action::CycleLayout], "layout"),
     Hint::act(&[Action::CycleScope], "order"),
@@ -90,7 +91,19 @@ impl View for SummaryView {
     }
 
     fn render(&self, f: &mut Frame, area: Rect, app: &mut App) {
-        render_summary(f, area, app, Utc::now());
+        if app.in_brief() {
+            super::brief::render(f, area, app);
+        } else {
+            render_summary(f, area, app, app.now());
+        }
+    }
+
+    fn hints_for(&self, app: &App) -> &'static [Hint] {
+        if app.in_brief() {
+            super::brief::hints(app)
+        } else {
+            HINTS
+        }
     }
 }
 
@@ -196,7 +209,18 @@ fn render_strip(f: &mut Frame, area: Rect, app: &App, now: DateTime<Utc>) -> Vec
             };
             keycap::push_choices(&mut spans, &mut pills, choices, theme);
         }
+        let button = Some(Button::Key(Action::Brief));
         spans.push(Span::raw(" "));
+        if let Some(key) = keycap::key_word(app, Action::Brief) {
+            keycap::push_keycap(&mut spans, &mut pills, &key, button, theme);
+        }
+        keycap::push_pill(
+            &mut spans,
+            &mut pills,
+            " brief ".into(),
+            keycap::lit_style(theme),
+            button,
+        );
         (spans, pills)
     })
 }
