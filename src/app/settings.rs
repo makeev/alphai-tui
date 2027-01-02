@@ -15,8 +15,9 @@ use crate::config::{self, ALPHAI_KEY_FIELD, Config, KeyField};
 use crate::source::extended::ExtendedSource;
 use crate::source::{alpaca_keys, make_source, registry};
 
-use super::{App, CandleBody, NewsLayout};
+use super::{App, CandleBody, NewsLayout, SummaryStart};
 use crate::theme::Panels;
+use crate::ui::{VIEWS, ViewId, view_index};
 
 /// State of the settings overlay; the cursor walks `settings_rows()`.
 #[derive(Default)]
@@ -42,6 +43,9 @@ pub struct SettingsState {
     pub news_layout_choice: NewsLayout,
     /// Whether ticker and market news are grouped; applies on Save.
     pub collapse_news_choice: bool,
+    /// Index in VIEWS for the next launch, independent of the current tab.
+    pub default_view_choice: usize,
+    pub summary_choice: SummaryStart,
     /// The panel look on screen; applies live as it cycles, and Save
     /// writes it to `[ui] borders`.
     pub borders_choice: Panels,
@@ -71,6 +75,10 @@ pub enum SettingsRow {
     NewsLayout,
     /// Group ticker and market news by story (on by default).
     CollapseNews,
+    /// The tab to open on the next launch.
+    DefaultView,
+    /// The layout or brief to show on entering Summary.
+    SummaryOpens,
     /// Tinted panels or frame lines (live).
     Borders,
     /// The color preset (cycles the same list as the p key, live).
@@ -98,6 +106,7 @@ impl SettingsRow {
                 Some(("Other price sources", "optional, prices work without them"))
             }
             Self::NewsOpen => Some(("News", "")),
+            Self::DefaultView => Some(("Views", "")),
             Self::Borders => Some(("Look", "")),
             _ => None,
         }
@@ -112,7 +121,7 @@ fn first_source_key() -> Option<&'static str> {
 /// Rows of the settings overlay, in sections: the AlphAI key, the one most
 /// readers come here for; prices (source, pre and post market, interval);
 /// the keys of every other registered source in registry order, which
-/// nobody has to fill in; news, look, Save. Derived from the registry, so
+/// nobody has to fill in; news, views, look, Save. Derived from the registry, so
 /// a new source's key rows appear (and persist, and mask) with no
 /// settings-code changes.
 pub fn settings_rows() -> &'static [SettingsRow] {
@@ -132,6 +141,8 @@ pub fn settings_rows() -> &'static [SettingsRow] {
         rows.push(SettingsRow::NewsOpen);
         rows.push(SettingsRow::NewsLayout);
         rows.push(SettingsRow::CollapseNews);
+        rows.push(SettingsRow::DefaultView);
+        rows.push(SettingsRow::SummaryOpens);
         rows.push(SettingsRow::Borders);
         rows.push(SettingsRow::ThemeChoice);
         rows.push(SettingsRow::Candles);
@@ -144,6 +155,15 @@ pub fn settings_rows() -> &'static [SettingsRow] {
 }
 
 impl App {
+    fn configured_view(&self) -> usize {
+        self.config
+            .ui
+            .as_ref()
+            .and_then(|ui| ui.default_view.as_deref())
+            .and_then(config::view_by_name)
+            .unwrap_or_else(|| view_index(ViewId::Split))
+    }
+
     pub fn open_settings(&mut self) {
         let key_values = settings_rows()
             .iter()
@@ -159,6 +179,10 @@ impl App {
                 _ => None,
             })
             .collect();
+        // Opening Settings on a different tab or after x or B must not
+        // silently turn that temporary choice into the new default.
+        self.settings.default_view_choice = self.configured_view();
+        self.settings.summary_choice = self.summary_start;
         let s = &mut self.settings;
         s.open = true;
         s.cursor = 0;
@@ -231,6 +255,8 @@ impl App {
                 | SettingsRow::NewsOpen
                 | SettingsRow::NewsLayout
                 | SettingsRow::CollapseNews
+                | SettingsRow::DefaultView
+                | SettingsRow::SummaryOpens
                 | SettingsRow::Borders
                 | SettingsRow::Candles
                 | SettingsRow::Animations
@@ -281,6 +307,20 @@ impl App {
             }
             SettingsRow::CollapseNews => {
                 self.settings.collapse_news_choice = !self.settings.collapse_news_choice;
+            }
+            SettingsRow::DefaultView => {
+                let i = self.settings.default_view_choice;
+                self.settings.default_view_choice = step_index(i, dir, VIEWS.len());
+            }
+            SettingsRow::SummaryOpens => {
+                // Brief follows the price layouts. Never preview it while
+                // cycling: requesting a snapshot spends an API request.
+                let choices: Vec<_> = SummaryStart::choices().collect();
+                let i = choices
+                    .iter()
+                    .position(|&choice| choice == self.settings.summary_choice)
+                    .unwrap_or_default();
+                self.settings.summary_choice = choices[step_index(i, dir, choices.len())];
             }
             SettingsRow::Borders => {
                 let panels = self.settings.borders_choice.step(dir);
@@ -358,6 +398,16 @@ impl App {
         let layout = self.settings.news_layout_choice;
         ui.news_layout = (layout != NewsLayout::default()).then(|| layout.name().to_string());
         ui.collapse_news = (!self.settings.collapse_news_choice).then_some(false);
+        let view = self.settings.default_view_choice;
+        if view != self.configured_view() {
+            ui.default_view =
+                (VIEWS[view].id() != ViewId::Split).then(|| VIEWS[view].title().to_lowercase());
+        }
+        let summary = self.settings.summary_choice;
+        if summary != self.summary_start {
+            ui.summary_layout =
+                (summary != SummaryStart::default()).then(|| summary.name().to_string());
+        }
         let panels = self.settings.borders_choice;
         ui.borders = (panels != Panels::default()).then(|| panels.name().to_string());
         ui.animations = (!self.settings.animations_choice).then_some(false);
@@ -449,6 +499,12 @@ impl App {
             self.change_alphai_key(key);
         }
         self.set_collapse_news(self.settings.collapse_news_choice);
+        if self.settings.summary_choice != self.summary_start {
+            self.summary_start = self.settings.summary_choice;
+            if self.view_id() == ViewId::Summary {
+                self.apply_summary_start();
+            }
+        }
 
         // A session on the saved list keeps the file's list (another pane
         // may have added to it since this one started; this pane's own `a`
@@ -500,12 +556,15 @@ fn parse_every(input: &str) -> Option<u64> {
     input.trim().parse::<u64>().ok().filter(|&v| v >= 2)
 }
 
+fn step_index(index: usize, dir: isize, len: usize) -> usize {
+    (index as isize + dir).rem_euclid(len as isize) as usize
+}
+
 /// Settings source picker: walks the registry in order, both ways;
 /// unknown names reset to the keyless default.
 fn step_source(cur: &str, dir: isize) -> &'static str {
-    let n = registry::SOURCES.len() as isize;
     match registry::SOURCES.iter().position(|s| s.id == cur) {
-        Some(i) => registry::SOURCES[((i as isize + dir).rem_euclid(n)) as usize].id,
+        Some(i) => registry::SOURCES[step_index(i, dir, registry::SOURCES.len())].id,
         None => registry::SOURCES[0].id,
     }
 }

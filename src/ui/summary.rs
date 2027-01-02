@@ -14,7 +14,8 @@
 //! `f` orders the tickers as the watchlist does or by the day's move. The
 //! page follows the cursor rather than carrying a scroll offset of its own:
 //! ↑↓ walk the tickers in the order on screen. These three layouts cost
-//! no request. Only an explicit B opens the separate Morning Brief.
+//! no request. On wide screens Auto adds Morning Brief to the left of the
+//! price cards. B shows or hides the brief.
 
 use chrono::{DateTime, Utc};
 use ratatui::Frame;
@@ -59,10 +60,10 @@ const TRACK: usize = 10;
 const CARD_MARKS: usize = 6;
 
 static HINTS: &[Hint] = &[
+    Hint::act(&[Action::Brief], "brief"),
     Hint::act(&[Action::Quit], "quit"),
     Hint::fixed("tab/0-9", "view"),
     Hint::act(&[Action::Up, Action::Down], "select"),
-    Hint::act(&[Action::Brief], "brief"),
     Hint::act(&[Action::PriceAlert], "alert"),
     Hint::act(&[Action::CycleLayout], "layout"),
     Hint::act(&[Action::CycleScope], "order"),
@@ -92,7 +93,7 @@ impl View for SummaryView {
 
     fn render(&self, f: &mut Frame, area: Rect, app: &mut App) {
         if app.in_brief() {
-            super::brief::render(f, area, app);
+            render_brief(f, area, app);
         } else {
             render_summary(f, area, app, app.now());
         }
@@ -105,6 +106,51 @@ impl View for SummaryView {
             HINTS
         }
     }
+}
+
+/// The same threshold decides the default on entry and the layout on resize.
+pub(super) fn sidebar_fits(area: Rect) -> bool {
+    area.width >= 160 && area.height >= 24
+}
+
+/// Keep enough room on the left for an article, with the larger share of
+/// the window for prices. Both sides track the same selected event.
+fn render_brief(f: &mut Frame, area: Rect, app: &mut App) {
+    use super::brief::{self, Placement};
+    if !sidebar_fits(area) || app.symbols.is_empty() {
+        brief::render(f, area, app, Placement::Standalone);
+        return;
+    }
+    let width = (area.width / 5 * 2).min(108);
+    let [sidebar, charts] =
+        Layout::horizontal([Constraint::Length(width), Constraint::Min(0)]).areas(area);
+    brief::render(f, sidebar, app, Placement::Sidebar);
+
+    let [strip, grid] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(charts);
+    let mut right = Vec::new();
+    let mut pills = Pills::new();
+    brief_button(app, &mut right, &mut pills, "hide brief");
+    let title = app.theme.heading(" Price charts ");
+    let room = usize::from(strip.width).saturating_sub(title.width() + 3 + width_of(&right));
+    let mut zones = vec![title.spans];
+    let now = app.now();
+    if !app.positions.is_empty() {
+        let day = brief::portfolio_line(app, now, room);
+        let mut portfolio = vec![Span::raw("   ")];
+        if day.width() <= room {
+            portfolio.extend(day.spans);
+        } else {
+            portfolio.push(Span::styled(
+                "Portfolio · see 8 for details",
+                app.theme.subtle(),
+            ));
+        }
+        zones.push(portfolio);
+    }
+    zones.extend(breadth(app));
+    let buttons = draw_zones(f, strip, zones, right, pills);
+    app.hits.buttons.extend(buttons);
+    render_cards(f, grid, app, &order(app), now);
 }
 
 /// The watchlist's indices in the order the view shows them.
@@ -209,20 +255,24 @@ fn render_strip(f: &mut Frame, area: Rect, app: &App, now: DateTime<Utc>) -> Vec
             };
             keycap::push_choices(&mut spans, &mut pills, choices, theme);
         }
-        let button = Some(Button::Key(Action::Brief));
-        spans.push(Span::raw(" "));
-        if let Some(key) = keycap::key_word(app, Action::Brief) {
-            keycap::push_keycap(&mut spans, &mut pills, &key, button, theme);
-        }
-        keycap::push_pill(
-            &mut spans,
-            &mut pills,
-            " brief ".into(),
-            keycap::lit_style(theme),
-            button,
-        );
+        brief_button(app, &mut spans, &mut pills, "brief");
         (spans, pills)
     })
+}
+
+fn brief_button(app: &App, spans: &mut Vec<Span<'static>>, pills: &mut Pills, label: &str) {
+    let button = Some(Button::Key(Action::Brief));
+    spans.push(Span::raw(" "));
+    if let Some(key) = keycap::key_word(app, Action::Brief) {
+        keycap::push_keycap(spans, pills, &key, button, &app.theme);
+    }
+    keycap::push_pill(
+        spans,
+        pills,
+        format!(" {label} "),
+        keycap::lit_style(&app.theme),
+        button,
+    );
 }
 
 /// The day's facts on the left and a view's own switches on the right,
@@ -235,9 +285,20 @@ pub(crate) fn render_day_line(
     now: DateTime<Utc>,
     switch: &dyn Fn(bool) -> (Vec<Span<'static>>, Pills),
 ) -> Vec<(Rect, Button)> {
+    render_zones(f, area, day_zones(app, now), switch)
+}
+
+fn width_of(spans: &[Span]) -> usize {
+    spans.iter().map(Span::width).sum()
+}
+
+fn render_zones(
+    f: &mut Frame,
+    area: Rect,
+    zones: Vec<Vec<Span<'static>>>,
+    switch: &dyn Fn(bool) -> (Vec<Span<'static>>, Pills),
+) -> Vec<(Rect, Button)> {
     let width = usize::from(area.width);
-    let zones = day_zones(app, now);
-    let width_of = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
     // The full set of pills only where the session and the day's breadth
     // still fit beside it; otherwise the current choices alone.
     let first: usize = zones.iter().take(2).map(|z| width_of(z)).sum();
@@ -249,6 +310,17 @@ pub(crate) fn render_day_line(
             switch(false)
         }
     };
+    draw_zones(f, area, zones, right, right_pills)
+}
+
+fn draw_zones(
+    f: &mut Frame,
+    area: Rect,
+    zones: Vec<Vec<Span<'static>>>,
+    right: Vec<Span<'static>>,
+    right_pills: Pills,
+) -> Vec<(Rect, Button)> {
+    let width = usize::from(area.width);
     let right_w = width_of(&right);
     let mut spans = Vec::new();
     for zone in zones {
@@ -268,6 +340,33 @@ pub(crate) fn render_day_line(
     keycap::place(right_pills, x0, area.y, area.right())
 }
 
+/// Advancers, decliners and the average move across quoted symbols.
+fn breadth(app: &App) -> Option<Vec<Span<'static>>> {
+    let theme = &app.theme;
+    let moves: Vec<f64> = app
+        .symbols
+        .iter()
+        .filter_map(|s| app.data.get(s).and_then(|d| d.quote.change_pct()))
+        .collect();
+    (!moves.is_empty()).then(|| {
+        let up = moves.iter().filter(|p| **p > 0.0).count();
+        let down = moves.iter().filter(|p| **p < 0.0).count();
+        let avg = moves.iter().sum::<f64>() / moves.len() as f64;
+        vec![
+            Span::raw("   "),
+            Span::styled("▲", Style::new().fg(theme.pos)),
+            Span::styled(format!(" {up}  "), Style::new().fg(theme.text)),
+            Span::styled("▼", Style::new().fg(theme.neg)),
+            Span::styled(format!(" {down}  "), Style::new().fg(theme.text)),
+            Span::styled("avg ", theme.subtle()),
+            Span::styled(
+                format!("{avg:+.2}%"),
+                Style::new().fg(move_color(Some(avg), theme)),
+            ),
+        ]
+    })
+}
+
 /// The day's facts, each a zone, most needed first.
 fn day_zones(app: &App, now: DateTime<Utc>) -> Vec<Vec<Span<'static>>> {
     let theme = &app.theme;
@@ -283,29 +382,7 @@ fn day_zones(app: &App, now: DateTime<Utc>) -> Vec<Vec<Span<'static>>> {
         Span::styled(format!(" {}", clock.session.label()), style),
         Span::styled(format!(" {}", clock.countdown()), theme.subtle()),
     ]);
-
-    let moves: Vec<f64> = app
-        .symbols
-        .iter()
-        .filter_map(|s| app.data.get(s).and_then(|d| d.quote.change_pct()))
-        .collect();
-    if !moves.is_empty() {
-        let up = moves.iter().filter(|p| **p > 0.0).count();
-        let down = moves.iter().filter(|p| **p < 0.0).count();
-        let avg = moves.iter().sum::<f64>() / moves.len() as f64;
-        zones.push(vec![
-            Span::raw("   "),
-            Span::styled("▲", Style::new().fg(theme.pos)),
-            Span::styled(format!(" {up}  "), Style::new().fg(theme.text)),
-            Span::styled("▼", Style::new().fg(theme.neg)),
-            Span::styled(format!(" {down}  "), Style::new().fg(theme.text)),
-            Span::styled("avg ", theme.subtle()),
-            Span::styled(
-                format!("{avg:+.2}%"),
-                Style::new().fg(move_color(Some(avg), theme)),
-            ),
-        ]);
-    }
+    zones.extend(breadth(app));
 
     if !app.positions.is_empty() {
         let totals = portfolio::totals(
@@ -387,16 +464,34 @@ fn columns(area: Rect, count: usize, min_w: u16, max: usize) -> usize {
 }
 
 fn render_cards(f: &mut Frame, area: Rect, app: &mut App, order: &[usize], now: DateTime<Utc>) {
-    let cols = columns(area, order.len(), CARD_MIN_W, MAX_COLS);
+    let cursor = if app.in_brief() {
+        app.brief_cursor()
+    } else {
+        Some(app.selected)
+    };
+    // On a tall screen give two or three tickers a row each, and keep
+    // four in a square instead of leaving most of the second row blank.
+    let max_cols = match order.len() {
+        2 | 3 if app.in_brief() && area.height > CARD_MAX_H => 1,
+        4 if app.in_brief() => 2,
+        _ => MAX_COLS,
+    };
+    let cols = columns(area, order.len(), CARD_MIN_W, max_cols);
     let fit_rows = (area.height / CARD_MIN_H).max(1) as usize;
     // More tickers than cards fit: one line each instead of paging cards.
     if order.len() > cols * fit_rows {
-        render_dense(f, area, app, order, now);
+        render_dense(f, area, app, order, cursor, now);
         return;
     }
     let rows = order.len().div_ceil(cols);
-    let card_h = (area.height / rows as u16).min(CARD_MAX_H);
-    let mut heights = vec![Constraint::Length(card_h); rows];
+    let card_h = area.height / rows as u16;
+    let extra = usize::from(area.height % rows as u16);
+    // Taller cards are legible in the wide price pane. Keep its bottom
+    // edge level with the brief on a 60-row terminal.
+    let max_h = if app.in_brief() { 32 } else { CARD_MAX_H };
+    let mut heights: Vec<_> = (0..rows)
+        .map(|r| Constraint::Length((card_h + u16::from(r < extra)).min(max_h)))
+        .collect();
     heights.push(Constraint::Min(0));
     let row_areas = Layout::vertical(heights).split(area);
     for (r, row_area) in row_areas.iter().take(rows).enumerate() {
@@ -407,7 +502,7 @@ fn render_cards(f: &mut Frame, area: Rect, app: &mut App, order: &[usize], now: 
                 continue;
             };
             app.hits.cards.push((*cell, idx));
-            card(f, *cell, app, idx, now);
+            card(f, *cell, app, idx, cursor == Some(idx), now);
         }
     }
 }
@@ -415,13 +510,14 @@ fn render_cards(f: &mut Frame, area: Rect, app: &mut App, order: &[usize], now: 
 /// One ticker: its quote across the top border, its path through the
 /// window inside with the facts under it, its latest story and its next
 /// report along the bottom.
-fn card(f: &mut Frame, area: Rect, app: &App, idx: usize, now: DateTime<Utc>) {
+fn card(f: &mut Frame, area: Rect, app: &App, idx: usize, selected: bool, now: DateTime<Utc>) {
     let theme = &app.theme;
     let symbol = app.symbols[idx].as_str();
-    let selected = idx == app.selected;
     let (left, right) = card_titles(app, symbol, selected, now);
     let room = usize::from(area.width.saturating_sub(2));
-    let mut block = theme.panel().title(left.clone());
+    let mut block = theme
+        .panel_active(selected && app.in_brief())
+        .title(left.clone());
     if let Some(right) = right.filter(|r| left.width() + 1 + r.width() <= room) {
         block = block.title(right.right_aligned());
     }
@@ -808,7 +904,14 @@ fn trim_qty(qty: f64) -> String {
 
 /// One line per ticker, for a watchlist longer than the cards that fit:
 /// the quote, a sparkline of the window, the window's move, the position.
-fn render_dense(f: &mut Frame, area: Rect, app: &mut App, order: &[usize], now: DateTime<Utc>) {
+fn render_dense(
+    f: &mut Frame,
+    area: Rect,
+    app: &mut App,
+    order: &[usize],
+    cursor: Option<usize>,
+    now: DateTime<Utc>,
+) {
     let theme = app.theme;
     let block = theme.panel_titled(format!(" Watchlist · {} tickers ", order.len()));
     let inner = block.inner(area);
@@ -817,7 +920,7 @@ fn render_dense(f: &mut Frame, area: Rect, app: &mut App, order: &[usize], now: 
     if rows == 0 {
         return;
     }
-    let pos = order.iter().position(|&i| i == app.selected).unwrap_or(0);
+    let pos = order.iter().position(|&i| Some(i) == cursor).unwrap_or(0);
     let start = (pos / rows) * rows;
     for (r, &idx) in order.iter().skip(start).take(rows).enumerate() {
         let row = Rect {
@@ -826,8 +929,9 @@ fn render_dense(f: &mut Frame, area: Rect, app: &mut App, order: &[usize], now: 
             ..inner
         };
         app.hits.cards.push((row, idx));
-        let line = dense_line(app, idx, inner.width, now);
-        let style = if idx == app.selected {
+        let selected = Some(idx) == cursor;
+        let line = dense_line(app, idx, selected, inner.width, now);
+        let style = if selected {
             theme.selected()
         } else {
             Style::new()
@@ -836,10 +940,16 @@ fn render_dense(f: &mut Frame, area: Rect, app: &mut App, order: &[usize], now: 
     }
 }
 
-fn dense_line(app: &App, idx: usize, width: u16, now: DateTime<Utc>) -> Line<'static> {
+fn dense_line(
+    app: &App,
+    idx: usize,
+    selected: bool,
+    width: u16,
+    now: DateTime<Utc>,
+) -> Line<'static> {
     let theme = &app.theme;
     let symbol = app.symbols[idx].as_str();
-    let marker = if idx == app.selected { "▶ " } else { "  " };
+    let marker = if selected { "▶ " } else { "  " };
     let mut spans = vec![Span::styled(
         format!("{marker}{symbol:<9}"),
         Style::new().add_modifier(Modifier::BOLD).fg(theme.accent),

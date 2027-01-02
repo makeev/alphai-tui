@@ -109,6 +109,40 @@ fn the_footer_leaves_out_keys_a_title_shows() {
     assert!(footer.contains("?  help"), "{footer}");
 }
 
+#[test]
+fn summary_keeps_a_clickable_brief_toggle_in_the_footer() {
+    let mut app = fake_app();
+    app.view_idx = ui::view_index(ui::ViewId::Summary);
+    let toggle = Button::Key(Action::Brief);
+    for (width, height) in [(180, 42), (110, 32), (80, 24), (24, 16)] {
+        let screen = draw(&mut app, width, height);
+        let footer = screen.lines().last().unwrap();
+        assert!(footer.contains("⇧B  brief"), "{width}x{height}: {footer}");
+        if width >= 80 {
+            assert!(
+                app.hits
+                    .buttons
+                    .iter()
+                    .any(|(r, b)| *b == toggle && r.y < height - 1)
+            );
+            assert!(!footer.contains("x  layout"), "{footer}");
+        }
+        assert_eq!(button(&app, toggle).y, height - 1);
+        press(&mut app, toggle);
+        assert!(app.in_brief());
+
+        let screen = draw(&mut app, width, height);
+        let footer = screen.lines().last().unwrap();
+        assert!(
+            footer.contains("⇧B  hide brief"),
+            "{width}x{height}: {footer}"
+        );
+        assert_eq!(button(&app, toggle).y, height - 1);
+        press(&mut app, toggle);
+        assert!(!app.in_brief());
+    }
+}
+
 /// The chart's title lists the presets behind their key and the session
 /// switch behind its own; the bottom border carries the chart's switches,
 /// each lit while on. A click works like the key.

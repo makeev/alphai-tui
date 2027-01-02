@@ -45,6 +45,7 @@ impl App {
             if hold.is_none() && frames.ready(now) {
                 let bell = self.alerts.tick(now);
                 let bare = self.overview_bare;
+                let brief_open = self.in_brief();
                 terminal::draw_frame(&mut std::io::stdout(), synchronized, || {
                     terminal.draw(|f| ui::draw(f, self)).map(|_| ())
                 })?;
@@ -55,8 +56,10 @@ impl App {
                 }
                 // Slow terminals skip missed frames instead of catching up.
                 frames.painted(Instant::now());
-                // The frame found room for the stories it had to go without.
-                if bare && !self.overview_bare {
+                // Only the frame knows whether Overview or Summary has
+                // room for the stories. Start the request without waiting
+                // for a key or the next clock tick.
+                if (bare && !self.overview_bare) || (!brief_open && self.in_brief()) {
                     self.ensure_alphai_data();
                     frames.dirty = true;
                 }

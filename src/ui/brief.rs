@@ -21,14 +21,14 @@ use crate::{market, portfolio};
 pub(super) fn hints(app: &App) -> &'static [Hint] {
     if !app.alphai_enabled {
         const EMPTY: &[Hint] = &[
-            Hint::act(&[Action::Brief], "back"),
+            Hint::act(&[Action::Brief], "hide brief"),
             Hint::act(&[Action::Open], "connect"),
             Hint::act(&[Action::Settings], "settings"),
         ];
         return EMPTY;
     }
     const HINTS: &[Hint] = &[
-        Hint::act(&[Action::Brief], "back"),
+        Hint::act(&[Action::Brief], "hide brief"),
         Hint::act(&[Action::Up, Action::Down], "event"),
         Hint::act(&[Action::Left, Action::Right], "section"),
         Hint::act(&[Action::Refresh], "refresh"),
@@ -39,7 +39,13 @@ pub(super) fn hints(app: &App) -> &'static [Hint] {
     HINTS
 }
 
-pub(super) fn render(f: &mut Frame, area: Rect, app: &mut App) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Placement {
+    Standalone,
+    Sidebar,
+}
+
+pub(super) fn render(f: &mut Frame, area: Rect, app: &mut App, placement: Placement) {
     if area.is_empty() {
         return;
     }
@@ -71,25 +77,24 @@ pub(super) fn render(f: &mut Frame, area: Rect, app: &mut App) {
     };
     let now = app.now();
     let mut body = area;
-    for line in header(app, data, now, area.width) {
+    let mut heading = header(app, data, now, area.width, placement);
+    for notice in notices(app, data) {
+        let style = theme.subtle().bold();
+        if placement == Placement::Sidebar
+            && heading[0].width() + notice.width() + 2 <= usize::from(area.width)
+        {
+            heading[0].push_span(Span::styled(format!(" ·{notice}"), style));
+        } else if heading.len() + 3 < usize::from(area.height) {
+            heading.push(Line::styled(ellipsize(&notice, area.width.into()), style));
+        }
+    }
+    for line in heading {
         if body.is_empty() {
             break;
         }
         f.render_widget(line, Rect { height: 1, ..body });
         body.height -= 1;
         body.y += 1;
-    }
-    for line in notices(app, data) {
-        if body.height <= 3 {
-            break;
-        }
-        let row = Rect { height: 1, ..body };
-        body.y += 1;
-        body.height -= 1;
-        f.render_widget(
-            Line::styled(ellipsize(&line, row.width.into()), theme.subtle().bold()),
-            row,
-        );
     }
     let Some(item) = items(data).nth(app.brief.selected) else {
         f.render_widget(
@@ -104,7 +109,12 @@ pub(super) fn render(f: &mut Frame, area: Rect, app: &mut App) {
         );
         return;
     };
-    let [list, detail] = if body.width >= 76 {
+    let [list, detail] = if placement == Placement::Sidebar {
+        // The text stays below the headlines even when the sidebar is
+        // wide enough to fit a standalone brief. Paging scrolls only text.
+        let text_h = (body.height / 3).clamp(9, 14);
+        Layout::vertical([Constraint::Min(0), Constraint::Length(text_h)]).areas(body)
+    } else if body.width >= 76 {
         Layout::horizontal([Constraint::Percentage(48), Constraint::Min(0)]).areas(body)
     } else if body.height >= 10 {
         Layout::vertical([
@@ -145,8 +155,9 @@ pub(super) fn render(f: &mut Frame, area: Rect, app: &mut App) {
         return;
     }
 
-    let ticker = item.ticker(&app.symbols).unwrap_or_default();
-    let text_area = if let Some(event) = item.event()
+    let ticker = app.brief_ticker().unwrap_or_default();
+    let text_area = if placement == Placement::Standalone
+        && let Some(event) = item.event()
         && !ticker.is_empty()
         && detail.height >= 13
         && detail.width >= 30
@@ -160,10 +171,15 @@ pub(super) fn render(f: &mut Frame, area: Rect, app: &mut App) {
         detail
     };
     let link = app.brief_url();
+    let title = if placement == Placement::Sidebar && !ticker.is_empty() {
+        format!(" {} · {ticker} ", detail_heading(item))
+    } else {
+        format!(" {} ", detail_heading(item))
+    };
     let (panel, buttons) = keycap::heading_with_actions(
         app,
         text_area,
-        &format!(" {} ", detail_heading(item)),
+        &title,
         if link.is_some() {
             &[(Action::Open, "open", true)]
         } else {
@@ -308,13 +324,9 @@ fn detail_heading(item: Item<'_>) -> &'static str {
     }
 }
 
-fn header(app: &App, data: &Snapshot, now: DateTime<Utc>, width: u16) -> Vec<Line<'static>> {
+/// The portfolio belongs above the price grid when the brief is a sidebar.
+pub(super) fn portfolio_line(app: &App, now: DateTime<Utc>, room: usize) -> Line<'static> {
     let theme = &app.theme;
-    let stamp = market::et_time(data.generated_at)
-        .format("%b %d %H:%M")
-        .to_string();
-    let mut line = theme.heading(" Morning Brief ");
-    line.push_span(Span::styled(format!("· 24h · {stamp} ET"), theme.subtle()));
     let mut right = Line::default();
     if !app.positions.is_empty() {
         let mut count = 0;
@@ -366,11 +378,36 @@ fn header(app: &App, data: &Snapshot, now: DateTime<Utc>, width: u16) -> Vec<Lin
             && let Some(pct) = totals.day_pnl_pct()
         {
             let percent = format!(" ({pct:+.2}%)");
-            if line.width() + right.width() + percent.width() + 2 <= width.into() {
+            if right.width() + percent.width() <= room {
                 right.push_span(Span::styled(percent, theme.subtle()));
             }
         }
     }
+    right
+}
+
+fn header(
+    app: &App,
+    data: &Snapshot,
+    now: DateTime<Utc>,
+    width: u16,
+    placement: Placement,
+) -> Vec<Line<'static>> {
+    let theme = &app.theme;
+    let stamp = market::et_time(data.generated_at)
+        .format("%b %d %H:%M")
+        .to_string();
+    let mut line = theme.heading(" Morning Brief ");
+    line.push_span(Span::styled(format!("· 24h · {stamp} ET"), theme.subtle()));
+    let right = if placement == Placement::Standalone {
+        portfolio_line(
+            app,
+            now,
+            usize::from(width).saturating_sub(line.width() + 2),
+        )
+    } else {
+        Line::default()
+    };
     let count = match data.tickers.len() {
         1 => " · 1 ticker".to_owned(),
         n => format!(" · {n} tickers"),
@@ -479,7 +516,7 @@ fn list_rows(
         (*top).clamp((selected + 2).saturating_sub(h), selected.min(last))
     };
     // When the whole list fits, spend spare rows on the rest of the headlines.
-    let roomy = rows.len() + data.events.len() + data.filings.len() <= h;
+    let mut spare = h.saturating_sub(rows.len());
     let mut active = "";
     for &(name, count, row) in &rows[*top..] {
         if name != active && h >= 3 {
@@ -494,8 +531,9 @@ fn list_rows(
         };
         let row_rect = Rect::new(inner.x, inner.y + lines.len() as u16, inner.width, 1);
         hits.push((row_rect, i));
-        let row = row_lines(app, item, i == app.brief.selected, w, now, roomy);
+        let row = row_lines(app, item, i == app.brief.selected, w, now, spare > 0);
         if row.len() == 2 {
+            spare -= 1;
             hits.push((
                 Rect {
                     y: row_rect.y + 1,
@@ -521,7 +559,12 @@ fn row_lines(
     roomy: bool,
 ) -> Vec<Line<'static>> {
     let theme = &app.theme;
-    let label = item.ticker(&app.symbols).unwrap_or("?");
+    let label = if selected {
+        app.brief_ticker()
+    } else {
+        item.ticker(&app.symbols)
+    }
+    .unwrap_or("?");
     let (mark, color) = news::sentiment_mark(item.event().and_then(|e| e.sentiment(label)), theme);
     let mut line = Line::from(vec![
         Span::styled(if selected { "▶ " } else { "  " }, keycap::lit_style(theme)),

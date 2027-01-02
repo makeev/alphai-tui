@@ -278,8 +278,8 @@ pub struct UiConfig {
     /// Startup filter of the Insider view on the sale label: "all"
     /// (default), "discretionary" or "routine"; the f key cycles it live.
     pub insider_decision: Option<String>,
-    /// Startup layout of the Summary view: "cards" (default), "heatmap" or
-    /// "compare"; the x key cycles it live.
+    /// By default "auto" adds the brief beside the cards where it fits.
+    /// Use "cards", "heatmap", "compare" or "brief" to force a view.
     pub summary_layout: Option<String>,
     /// Startup layout of the Split view: "desk" (default), the chart, the
     /// news and the tickers side by side, "overview", the whole watchlist
@@ -441,7 +441,7 @@ pub struct UiDefaults {
     pub news_categories: Categories,
     pub insider_chart: InsiderChartWindow,
     pub insider_decision: crate::insider_decision::InsiderDecision,
-    pub summary_layout: crate::app::SummaryLayout,
+    pub summary_start: crate::app::SummaryStart,
     pub split_layout: crate::app::SplitLayout,
     pub alphai_ttl: Duration,
 }
@@ -463,7 +463,7 @@ impl Default for UiDefaults {
             news_categories: Categories::default(),
             insider_chart: InsiderChartWindow::default(),
             insider_decision: Default::default(),
-            summary_layout: Default::default(),
+            summary_start: Default::default(),
             split_layout: Default::default(),
             alphai_ttl: alphai::CACHE_TTL,
         }
@@ -725,15 +725,18 @@ fn parse_preset(row: &[String]) -> Option<(Range, Interval)> {
     ))
 }
 
+/// Matched by title, so the config and Settings both follow the view registry.
+pub(crate) fn view_by_name(name: &str) -> Option<usize> {
+    ui::VIEWS
+        .iter()
+        .position(|v| v.title().eq_ignore_ascii_case(name))
+}
+
 fn resolve_ui(raw: Option<&UiConfig>, warnings: &mut Vec<String>) -> UiDefaults {
     let mut out = UiDefaults::default();
     let Some(raw) = raw else { return out };
     if let Some(name) = &raw.default_view {
-        // Matched by title, so the list stays correct as views register.
-        match ui::VIEWS
-            .iter()
-            .position(|v| v.title().eq_ignore_ascii_case(name))
-        {
+        match view_by_name(name) {
             Some(idx) => out.view_idx = idx,
             None => {
                 let names: Vec<String> =
@@ -793,11 +796,16 @@ fn resolve_ui(raw: Option<&UiConfig>, warnings: &mut Vec<String>) -> UiDefaults 
         }
     }
     if let Some(layout) = &raw.summary_layout {
-        match crate::app::SummaryLayout::from_name(layout) {
-            Some(l) => out.summary_layout = l,
-            None => warnings.push(format!(
-                "[ui] summary_layout: unknown \"{layout}\" (cards, heatmap or compare), keeping cards"
-            )),
+        match crate::app::SummaryStart::from_name(layout) {
+            Some(start) => out.summary_start = start,
+            None => {
+                // A typo in a local layout must not trigger a Brief request.
+                out.summary_start =
+                    crate::app::SummaryStart::Layout(crate::app::SummaryLayout::Cards);
+                warnings.push(format!(
+                    "[ui] summary_layout: unknown \"{layout}\" (auto, cards, heatmap, compare or brief), keeping cards"
+                ));
+            }
         }
     }
     if let Some(layout) = &raw.split_layout {

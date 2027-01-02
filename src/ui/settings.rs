@@ -6,8 +6,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::CandleBody;
-use crate::app::{App, NewsLayout, SettingsRow, SettingsState, settings_rows};
+use crate::app::{
+    App, CandleBody, NewsLayout, SettingsRow, SettingsState, SummaryLayout, SummaryStart,
+    settings_rows,
+};
 use crate::config::{ALPHAI_KEY_FIELD, Config, KeyField};
 use crate::source::extended::{Coverage, ExtendedSource, Provider};
 use crate::source::registry::{self, SourceInfo};
@@ -15,7 +17,7 @@ use crate::source::{alpaca_keys, extended_provider};
 use crate::theme::Panels;
 use crate::ui::hits::{Modal, Press, SettingHit};
 use crate::ui::marked::{self, Marked, hint_line, record_lines};
-use crate::ui::{centered, keycap};
+use crate::ui::{VIEWS, centered, keycap, view_digit};
 
 const WIDTH: u16 = 76;
 
@@ -355,6 +357,28 @@ fn row_text(
             format!("‹ {} ›", if s.collapse_news_choice { "on" } else { "off" }),
             Hint::Plain("one row per story in ticker and market news".to_string()),
         ),
+        SettingsRow::DefaultView => {
+            let i = s.default_view_choice;
+            (
+                "Default view",
+                format!("‹ {}:{} ›", view_digit(i), VIEWS[i].title()),
+                Hint::Plain("opens on the next launch".into()),
+            )
+        }
+        SettingsRow::SummaryOpens => (
+            "Summary opens",
+            format!("‹ {} ›", s.summary_choice.name()),
+            Hint::Plain(
+                match s.summary_choice {
+                    SummaryStart::Auto => "brief beside charts on wide screens",
+                    SummaryStart::Layout(SummaryLayout::Cards) => "one chart per ticker",
+                    SummaryStart::Layout(SummaryLayout::Heatmap) => "the day's moves by ticker",
+                    SummaryStart::Layout(SummaryLayout::Compare) => "all tickers on one chart",
+                    SummaryStart::Brief => "always open, with charts on wide screens",
+                }
+                .into(),
+            ),
+        ),
         SettingsRow::Borders => (
             "Panels",
             format!("‹ {} ›", s.borders_choice.name()),
@@ -480,6 +504,13 @@ fn describe(s: &SettingsState, info: &SourceInfo, row: SettingsRow) -> String {
         SettingsRow::CollapseNews => "On shows one representative article per story in ticker \
              and market news. Off shows every article, including reprints. Save refreshes \
              the news feed; trending stays grouped."
+            .to_string(),
+        SettingsRow::DefaultView => "Choose the first tab you see when you start the app. \
+             For Morning Brief, pick Summary here and brief on the next row."
+            .to_string(),
+        SettingsRow::SummaryOpens => "Auto shows the brief beside charts on wide screens with an \
+             AlphAI key. Each fresh brief sends up to 100 symbols in one request. Choose cards \
+             to open charts alone."
             .to_string(),
         SettingsRow::Borders => "rounded and plain draw frame lines around panels; none tints \
              the panels instead and draws no lines. The view behind this box shows it live."

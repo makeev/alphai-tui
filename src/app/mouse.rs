@@ -157,6 +157,10 @@ impl App {
             };
         }
         if self.hits.card_at(pos).is_some() {
+            if self.in_brief() {
+                self.brief.step(dir.into());
+                return true;
+            }
             return self.move_watchlist(dir.into());
         }
         false
@@ -395,6 +399,12 @@ impl App {
         }
         if let Some(button) = self.hits.button_at(pos) {
             self.press(button);
+            return true;
+        }
+        if self.in_brief()
+            && let Some(idx) = self.hits.card_at(pos)
+        {
+            self.choose_brief_card(idx);
             return true;
         }
         if let Some(idx) = self

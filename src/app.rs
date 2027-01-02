@@ -312,9 +312,7 @@ pub struct CalendarSlot {
     pub to: NaiveDate,
 }
 
-/// What the Summary view draws (`x` cycles it, `[ui] summary_layout`
-/// starts it): a card per ticker, a heat map of the day's moves, or every
-/// ticker on one chart in percent of the window's start.
+/// The three local price layouts that x cycles without an API request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SummaryLayout {
     #[default]
@@ -339,11 +337,35 @@ impl SummaryLayout {
             Self::Compare => "compare",
         }
     }
+}
+
+/// Auto adds the brief when the price cards fit alongside it. Cycling the
+/// local layouts with x never opens a brief or sends the watchlist.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SummaryStart {
+    #[default]
+    Auto,
+    Layout(SummaryLayout),
+    Brief,
+}
+
+impl SummaryStart {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Layout(layout) => layout.name(),
+            Self::Brief => "brief",
+        }
+    }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|l| l.name().eq_ignore_ascii_case(name.trim()))
+        Self::choices().find(|choice| choice.name().eq_ignore_ascii_case(name.trim()))
+    }
+
+    fn choices() -> impl Iterator<Item = Self> {
+        std::iter::once(Self::Auto)
+            .chain(SummaryLayout::ALL.map(Self::Layout))
+            .chain([Self::Brief])
     }
 }
 
@@ -665,6 +687,8 @@ pub struct App {
     pub news_scope: NewsScope,
     pub news_layout: NewsLayout,
     pub(crate) brief: brief::Brief,
+    /// Saved choice on entry to Summary. B and x only change the current visit.
+    summary_start: SummaryStart,
     pub summary_layout: SummaryLayout,
     pub summary_order: SummaryOrder,
     pub split_layout: SplitLayout,
@@ -889,7 +913,8 @@ impl App {
             news_selected: 0,
             news_scope: init.ui.news_scope,
             news_layout: init.ui.news_layout,
-            summary_layout: init.ui.summary_layout,
+            summary_start: init.ui.summary_start,
+            summary_layout: SummaryLayout::default(),
             brief: Default::default(),
             summary_order: SummaryOrder::default(),
             split_layout: init.ui.split_layout,
@@ -961,6 +986,9 @@ impl App {
             rx: init.rx,
             refresh: init.refresh,
         };
+        if app.view_id() == ui::ViewId::Summary {
+            app.apply_summary_start();
+        }
         // The stderr warning is behind the TUI until it exits, and a reader
         // who sees no keys and no watchlist would think the file was lost.
         if let Some(error) = init.config_error {
@@ -1768,7 +1796,7 @@ impl App {
 
     pub(crate) fn focused_symbol(&self) -> String {
         if self.in_brief()
-            && let Some(ticker) = self.brief.item().and_then(|row| row.ticker(&self.symbols))
+            && let Some(ticker) = self.brief_ticker()
         {
             return ticker.to_owned();
         }
@@ -2190,6 +2218,17 @@ impl App {
         Utc::now()
     }
 
+    fn apply_summary_start(&mut self) {
+        self.summary_layout = match self.summary_start {
+            SummaryStart::Layout(layout) => layout,
+            SummaryStart::Auto | SummaryStart::Brief => SummaryLayout::Cards,
+        };
+        if self.brief.open != (self.summary_start == SummaryStart::Brief) {
+            self.toggle_brief();
+        }
+        self.brief.auto_pending = self.summary_start == SummaryStart::Auto;
+    }
+
     fn switch_view(&mut self, idx: usize) {
         use ui::ViewId;
 
@@ -2203,7 +2242,7 @@ impl App {
                     self.select_symbol(self.selected);
                 }
             } else if self.in_brief() {
-                if let Some(symbol) = self.brief.item().and_then(|row| row.ticker(&self.symbols)) {
+                if let Some(symbol) = self.brief_ticker() {
                     self.follow_ticker(symbol.to_owned());
                 }
             } else if self.view_id() == ViewId::Portfolio {
@@ -2234,6 +2273,9 @@ impl App {
             self.leave_split_news();
             self.brief.open = false;
             self.view_idx = idx;
+            if self.view_id() == ViewId::Summary {
+                self.apply_summary_start();
+            }
             self.news_selected = 0;
             self.card_scroll = 0;
             self.earnings_scroll = 0;

@@ -61,6 +61,260 @@ fn click(app: &mut App, x: u16, y: u16, kind: MouseEventKind) {
 }
 
 #[test]
+fn saved_brief_starts_on_summary_and_reuses_the_snapshot_across_visits() {
+    for (tab, starts_open) in [("summary", true), ("table", false)] {
+        let config: Config = toml::from_str(&format!(
+            "[ui]\ndefault_view = '{tab}'\nsummary_layout = 'Brief'"
+        ))
+        .unwrap();
+        let (resolved, warnings) = crate::config::resolve(&config, None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let (mut app, mut cmds) = app_with_ui(vec!["AAPL".into(), "MSFT".into()], resolved.ui);
+        cache_empty_calendar(&mut app);
+        assert_eq!(app.in_brief(), starts_open);
+        if !starts_open {
+            app.ensure_alphai_data();
+            assert!(cmds.try_recv().is_err());
+            press(&mut app, KeyCode::Char('7'));
+        }
+        assert!(app.in_brief());
+        app.ensure_alphai_data();
+        assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchBrief(_))));
+        arrive(&mut app, Ok(snapshot()));
+        press(&mut app, KeyCode::Esc);
+        assert!(!app.in_brief());
+        press(&mut app, KeyCode::Char('3'));
+        press(&mut app, KeyCode::Char('7'));
+        assert!(app.in_brief());
+        app.ensure_alphai_data();
+        assert!(cmds.try_recv().is_err());
+    }
+}
+
+#[test]
+fn auto_decides_once_per_visit_and_never_opens_on_resize() {
+    let (mut app, mut cmds) = setup();
+    for (width, height) in [(159, 45), (160, 27)] {
+        let _ = render_sized(&mut app, width, height);
+        assert!(!app.in_brief());
+        app.ensure_alphai_data();
+        assert!(cmds.try_recv().is_err());
+    }
+    press(&mut app, KeyCode::Char('3'));
+    press(&mut app, KeyCode::Char('7'));
+    let _ = render_sized(&mut app, 160, 27);
+    assert!(app.in_brief());
+    app.ensure_alphai_data();
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchBrief(_))));
+    arrive(&mut app, Ok(snapshot()));
+    press(&mut app, KeyCode::Esc);
+    for (width, height) in [(190, 50), (100, 25), (266, 60)] {
+        let _ = render_sized(&mut app, width, height);
+        assert!(!app.in_brief());
+        app.ensure_alphai_data();
+        assert!(cmds.try_recv().is_err());
+    }
+}
+
+#[test]
+fn auto_needs_a_key_and_eligible_symbols_and_respects_saved_price_layouts() {
+    use crate::app::SummaryLayout;
+    for (layout, key, symbol, expected) in [
+        ("auto", false, "AAPL", SummaryLayout::Cards),
+        ("auto", true, "^GSPC", SummaryLayout::Cards),
+        ("cards", true, "AAPL", SummaryLayout::Cards),
+        ("heatmap", true, "AAPL", SummaryLayout::Heatmap),
+        ("compare", true, "AAPL", SummaryLayout::Compare),
+    ] {
+        let config: Config = toml::from_str(&format!(
+            "[ui]\ndefault_view='summary'\nsummary_layout='{layout}'"
+        ))
+        .unwrap();
+        let (resolved, warnings) = crate::config::resolve(&config, None);
+        assert!(warnings.is_empty());
+        let (mut app, mut cmds) = app_with_ui(vec![symbol.into()], resolved.ui);
+        app.alphai_enabled = key;
+        cache_empty_calendar(&mut app);
+        let _ = render_sized(&mut app, 266, 60);
+        assert!(!app.in_brief());
+        assert_eq!(app.summary_layout, expected);
+        app.ensure_alphai_data();
+        assert!(cmds.try_recv().is_err());
+    }
+}
+
+#[test]
+fn wide_brief_links_cards_to_events_without_changing_the_summary_cursor() {
+    let (mut app, mut cmds) = setup();
+    assert!(render_sized(&mut app, 160, 45).contains("Price charts"));
+    app.ensure_alphai_data();
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchBrief(_))));
+    arrive(&mut app, Ok(snapshot()));
+    let frame = render_sized(&mut app, 190, 50);
+    for label in [
+        "Price charts",
+        "First results beat",
+        "Top story · MSFT",
+        "▶ MSFT  414.50",
+    ] {
+        assert!(frame.contains(label), "{label}: {frame}");
+    }
+    assert_eq!(app.hits.cards.len(), 2);
+    assert!(!frame.contains("Story bar") && !frame.contains('◆'));
+    let story = app.hits.scrolls[0].0;
+    let list = app
+        .hits
+        .lists
+        .iter()
+        .find(|r| r.kind == ListKind::Brief)
+        .unwrap()
+        .area;
+    assert!(list.bottom() <= story.y && list.x >= story.x && list.right() <= story.right());
+    assert!(
+        app.hits
+            .cards
+            .iter()
+            .all(|(rect, _)| rect.x >= story.right())
+    );
+    let (apple, _) = app.hits.cards[0];
+    click(
+        &mut app,
+        apple.x,
+        apple.y,
+        MouseEventKind::Down(MouseButton::Left),
+    );
+    assert!(app.in_brief());
+    assert_eq!(app.brief.selected, 1);
+    assert!(render_sized(&mut app, 160, 45).contains("▶ AAPL  214.50"));
+    let (apple, _) = app.hits.cards[0];
+    click(&mut app, apple.x, apple.y, MouseEventKind::ScrollDown);
+    assert_eq!(app.brief.selected, 2);
+    for (w, h) in [(110, 32), (159, 45), (180, 24), (160, 45)] {
+        let frame = render_sized(&mut app, w, h);
+        assert!(frame.contains("Director buys"), "{frame}");
+        assert_eq!(frame.contains("Price charts"), w == 160);
+        assert_eq!(app.hits.cards.is_empty(), w != 160);
+        assert_eq!(app.focused_symbol(), "MSFT");
+        app.ensure_alphai_data();
+    }
+    assert!(cmds.try_recv().is_err());
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.selected_symbol(), "AAPL");
+}
+
+#[test]
+fn shared_story_follows_the_clicked_listing_across_refresh_and_into_chart() {
+    let choose_msft = |app: &mut App| {
+        let _ = render_sized(app, 160, 45);
+        let (card, _) = app.hits.cards[1];
+        click(app, card.x, card.y, MouseEventKind::Down(MouseButton::Left));
+    };
+    for matched in ["MSFT", "MSFT.DE"] {
+        let (mut app, _) = setup();
+        press(&mut app, KeyCode::Char('B'));
+        let mut data = snapshot();
+        data.events[0].matched_tickers = vec!["AAPL".into(), matched.into()];
+        if matched != "MSFT" {
+            data.events[0].listing_matches.push(brief::ListingMatch {
+                requested_ticker: "MSFT".into(),
+                matched_ticker: matched.into(),
+            });
+        }
+        arrive(&mut app, Ok(data.clone()));
+        assert_eq!(app.focused_symbol(), "AAPL");
+        choose_msft(&mut app);
+        assert_eq!(app.brief.selected, 0);
+        let frame = render_sized(&mut app, 160, 45);
+        let rail = frame.lines().nth(1).unwrap();
+        assert!(rail.trim_start().starts_with("MSFT "));
+        assert!(frame.contains("Top story · MSFT") && frame.contains("▶ MSFT  414.50"));
+        let (label, _) = frame
+            .lines()
+            .find_map(|line| line.split_once("Cloud growth"))
+            .unwrap();
+        assert!(label.contains("▶ MSFT"));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Up);
+        assert_eq!(app.focused_symbol(), "AAPL");
+
+        choose_msft(&mut app);
+        data.events.swap(0, 1);
+        // An earlier event for the same ticker must not steal the selected story.
+        data.events[0].matched_tickers = vec!["MSFT".into()];
+        arrive(&mut app, Ok(data.clone()));
+        assert_eq!(app.brief.selected, 1);
+        assert_eq!(app.focused_symbol(), "MSFT");
+        data.events[1].matched_tickers.truncate(1);
+        arrive(&mut app, Ok(data.clone()));
+        assert_eq!(app.focused_symbol(), "AAPL");
+        data.events[1].matched_tickers.push(matched.into());
+        arrive(&mut app, Ok(data));
+        assert_eq!(app.focused_symbol(), "AAPL");
+        choose_msft(&mut app);
+        assert_eq!(app.brief.selected, 1);
+        assert_eq!(app.focused_symbol(), "MSFT");
+        assert_eq!(app.selected_symbol(), "AAPL");
+        press(&mut app, KeyCode::Char('4'));
+        assert_eq!(app.selected_symbol(), "MSFT");
+    }
+}
+
+#[test]
+fn sidebar_reserves_section_headers_and_keeps_three_price_cards() {
+    let (mut app, _) = setup();
+    app.symbols.push("NVDA".into());
+    press(&mut app, KeyCode::Char('B'));
+    let mut data = snapshot();
+    data.events[0].title = "Market news ".repeat(12);
+    data.events = vec![data.events[0].clone(); 8];
+    arrive(&mut app, Ok(data));
+    app.brief.select(9);
+    for height in 27..=36 {
+        let frame = render_sized(&mut app, 160, height);
+        assert!(
+            frame.contains("Price charts") && frame.contains("▶ AAPL"),
+            "{frame}"
+        );
+        assert_eq!(app.hits.cards.len(), 3);
+        assert!(app.hits.cards.iter().all(|(rect, _)| rect.height >= 7));
+        let detail = app.hits.scrolls[0].0;
+        let visible = app
+            .hits
+            .lists
+            .iter()
+            .filter(|hit| hit.kind == ListKind::Brief);
+        assert!(visible.clone().any(|hit| hit.first == 9));
+        for hit in visible {
+            assert!(hit.area.bottom() < detail.y, "{frame}");
+        }
+    }
+}
+
+#[test]
+fn long_watchlist_tracks_the_selected_brief_ticker_and_handles_missing_events() {
+    let (mut app, _) = setup();
+    app.symbols.splice(1..1, (0..60).map(|i| format!("T{i}")));
+    press(&mut app, KeyCode::Char('B'));
+    arrive(&mut app, Ok(snapshot()));
+    let frame = render_sized(&mut app, 170, 35);
+    assert!(frame.contains("Watchlist · 62 tickers"), "{frame}");
+    assert_eq!(app.hits.cards.last().unwrap().1, 61);
+    let (other, _) = app.hits.cards[0];
+    click(
+        &mut app,
+        other.x,
+        other.y,
+        MouseEventKind::Down(MouseButton::Left),
+    );
+    assert!(app.in_brief());
+    assert!(app.notice().unwrap().contains("No entry"));
+    press(&mut app, KeyCode::Down);
+    let _ = render_sized(&mut app, 170, 35);
+    assert_eq!(app.hits.cards[0].1, 0);
+    assert_eq!(app.focused_symbol(), "AAPL");
+}
+
+#[test]
 fn explicit_open_only_one_call_no_poll_even_past_ttl() {
     let (mut app, mut cmds) = setup();
     app.positions.push(Position {
@@ -408,11 +662,14 @@ fn no_dates_or_news_is_a_success_and_currencies_do_not_mix() {
     app.data.get_mut("MSFT").unwrap().quote.currency = Some("EUR".into());
     press(&mut app, KeyCode::Char('B'));
     arrive(&mut app, Ok(Snapshot::default()));
-    let screen = render_sized(&mut app, 110, 32);
-    assert!(
-        screen.contains("+145.00 EUR · +145.00 USD") && screen.contains("No news or SEC filings"),
-        "{screen}"
-    );
+    for (width, height) in [(110, 32), (160, 45), (266, 60)] {
+        let screen = render_sized(&mut app, width, height);
+        assert!(
+            screen.contains("Portfolio today +145.00 EUR · +145.00 USD")
+                && screen.contains("No news or SEC filings"),
+            "{screen}"
+        );
+    }
 }
 
 #[test]

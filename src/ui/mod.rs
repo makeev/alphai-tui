@@ -229,6 +229,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     ])
     .areas(f.area());
 
+    if app.view_id() == ViewId::Summary {
+        app.resolve_summary_start(summary::sidebar_fits(body));
+    }
     if chrome_h > 0 {
         let (line, pills, buttons) = header_line(app, header);
         f.render_widget(line, header);
@@ -498,11 +501,13 @@ fn hint_spans(app: &App) -> (Vec<Span<'static>>, keycap::Pills) {
         {
             return false;
         }
-        // Help and settings stay whatever the header shows: help is the
-        // way in, and the header may show their keys bare, wordless.
+        // Keep help and settings labelled even when the header shows
+        // bare keys. Keep Brief in both places so it is easy to find
+        // among Summary's layout and order controls.
         h.actions.is_empty()
             || h.actions.contains(&Action::Help)
             || h.actions.contains(&Action::Settings)
+            || h.actions.contains(&Action::Brief)
             || !h.actions.iter().all(|a| shown.contains(a))
     });
     for (i, h) in hints.enumerate() {

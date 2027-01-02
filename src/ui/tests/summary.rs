@@ -5,7 +5,7 @@ use ratatui::buffer::Buffer;
 use ratatui::style::Color;
 
 use super::*;
-use crate::app::{SummaryLayout, SummaryOrder};
+use crate::app::{SummaryLayout, SummaryOrder, SummaryStart};
 use crate::theme::{PRESETS, Panels};
 use crate::ui::hits::Button;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -284,10 +284,16 @@ fn the_layout_starts_from_the_config() {
     let cfg: crate::config::Config = toml::from_str("[ui]\nsummary_layout = \"compare\"").unwrap();
     let (resolved, warnings) = crate::config::resolve(&cfg, None);
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(resolved.ui.summary_layout, SummaryLayout::Compare);
+    assert_eq!(
+        resolved.ui.summary_start,
+        SummaryStart::Layout(SummaryLayout::Compare)
+    );
     let cfg: crate::config::Config = toml::from_str("[ui]\nsummary_layout = \"grid\"").unwrap();
     let (resolved, warnings) = crate::config::resolve(&cfg, None);
-    assert_eq!(resolved.ui.summary_layout, SummaryLayout::Cards);
+    assert_eq!(
+        resolved.ui.summary_start,
+        SummaryStart::Layout(SummaryLayout::Cards)
+    );
     assert!(
         warnings.iter().any(|w| w.contains("summary_layout")),
         "{warnings:?}"

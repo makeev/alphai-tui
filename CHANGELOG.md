@@ -5,6 +5,21 @@ the crates.io releases; from 0.7.0 on each one is also a git tag and a
 GitHub release with prebuilt binaries. The Homebrew tap, the AUR and the
 apt repository joined later, and carry every version since.
 
+## 0.51.0 - 2027-01-02
+
+- On wide screens, `7` opens Morning Brief on the left and watchlist
+  charts on the right. Read the selected story below the headlines.
+  Click a chart to focus on its ticker. A story about both tickers stays
+  selected as you switch between them.
+- Press `B` (Shift+B) or click the button at the top or bottom of Summary
+  to show or hide the brief. On smaller screens it opens at full width.
+- In Settings under **Views**, pick a **Default view** for the next launch.
+  **Summary opens** lets you choose auto, cards, heatmap, compare or brief.
+- With **auto**, entering Summary can fetch a brief if you have an AlphAI
+  key and at least 160 columns and 24 usable rows. One request covers up to
+  100 supported watchlist tickers. Positions stay local. Resizing never
+  triggers a request. Choose **cards** to open charts alone.
+
 ## 0.50.0 - 2027-01-01
 
 - Open Morning Brief with `7`, then `B` (Shift+B). See the top news and

@@ -620,6 +620,8 @@ fn settings_regions_follow_a_short_scrolled_box() {
                 SettingsRow::NewsOpen => "Enter opens",
                 SettingsRow::NewsLayout => "Layout",
                 SettingsRow::CollapseNews => "Collapse news",
+                SettingsRow::DefaultView => "Default view",
+                SettingsRow::SummaryOpens => "Summary opens",
                 SettingsRow::Borders => "Panels",
                 SettingsRow::ThemeChoice => "Theme",
                 SettingsRow::Candles => "Candles",

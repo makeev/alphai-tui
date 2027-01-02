@@ -438,19 +438,23 @@ moves a price you are about to read about.
 
 ![alphai-tui summary view: the day's line over eleven watchlist cards, each with its path through the window, the previous close dashed, the extended sessions as a band along the bottom, the news marks and a line of facts under it](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/summary.png)
 
-The whole watchlist on one screen, in one of three layouts, under a line
+With an AlphAI key and a wide terminal, `7` opens [Morning Brief](#morning-brief)
+on the left and price cards on the right. Press `B` (Shift+B) to hide or
+show the brief. Without a key or on a smaller screen, `7` opens the cards
+alone.
+
+The whole watchlist fits in one of three price layouts, under a line
 that sums up the day: the session and its countdown, how many tickers are
 up and down and the average move, the portfolio's day, the next macro
 release and the watchlist's reports due within the week.
 
-- **Cards** (the default): a card per ticker filling the screen. Its path
-  through the chart's window with the previous close dashed, the pre and
-  post market as a band along its bottom row, the news marks and the alert's level;
-  the window's high and low beside it; under it the window's move, the
-  position, the alert and the day's range with the price in it. The extended
-  print sits in the top border, the latest story and a report due within two
-  weeks in the bottom one. A watchlist longer than the cards that fit gets
-  one line per ticker with a sparkline instead.
+- **Cards** gives each ticker a chart with the previous close dashed,
+  news markers, the alert level and a band for extended hours. The high
+  and low sit beside the chart. Below it you can see the move over the
+  selected period, your position, the alert and the price in today's range.
+  The top border shows the extended-hours price. The bottom border shows
+  the latest story and any earnings due in the next two weeks. Longer
+  watchlists switch to one line per ticker with a sparkline.
 - **Heatmap**: a tile per ticker tinted toward the day's direction, harder
   for a bigger move (full at 5%), the move in big figures and the price
   under it.
@@ -469,21 +473,33 @@ once the Calendar has looked it up.
 
 #### Morning Brief
 
-![Morning Brief with a sample portfolio, a watchlist of six tickers and a news story marked on the NVDA chart](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/brief.png)
+![Morning Brief beside six watchlist charts, with the selected story below the headlines](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/brief-wide.png)
 
-Press `7`, then `B` (Shift+B), or click **brief**. The brief brings together
-the top stories and SEC filings for your watchlist over the last 24 hours,
+The brief brings together the top stories and SEC filings for your
+watchlist over the last 24 hours,
 plus the next confirmed earnings date for each company that has one. The
 time at the top is when AlphAI made the snapshot, in New York time. If you
 have positions, the app calculates the day's gain or loss on your computer.
 
-- Move with `↑` `↓` or click a row. The story opens beside its price chart.
-  A diamond marks the bar the story came out in, or the next bar if the
-  market was closed. If the chart has no such bar yet, the border says so.
-  On small screens the text takes priority over the chart.
+- The default **auto** setting checks the size when you enter Summary.
+  At 160 columns and 24 usable rows (normally 160×27), it opens a sidebar
+  if you have an AlphAI key and at least one eligible ticker. The selected
+  story appears below the list. Its price card is highlighted on the right.
+  Click another chart to see the same story for that ticker if it matches.
+  Otherwise the brief jumps to the ticker's first entry.
+- Press `B` or click **brief** at the top or bottom of Summary to open it
+  manually. On a smaller screen the brief takes the full width. When space
+  permits, a diamond on a separate chart marks the bar the story came out
+  in, or the next bar if the market was closed.
+- Move with `↑` `↓` or click a row. Resizing keeps your selection and never
+  reopens a closed brief.
 - Jump between news, filings and dates with `←` `→`. Scroll the text with
   `PgUp` `PgDn`. `Enter` opens the article or the SEC filing in your browser.
   `Esc` or `B` takes you back to your Summary layout.
+- Press `s` and find **Summary opens** under **Views**. Choose **cards**
+  to open prices alone or **brief** to show the brief at any width.
+  Set **Default view** to **7:Summary** to start there next time.
+  Select **Save and close** to keep both choices.
 - The brief needs a free AlphAI key. One request covers up to 100 distinct
   supported watchlist symbols. It sends no position sizes or purchase prices.
   The brief flags unknown symbols and says when a section contains only
@@ -492,6 +508,8 @@ have positions, the app calculates the day's gain or loss on your computer.
   Press `r` for a fresh snapshot, after editing your watchlist or to retry
   a failed request. Connecting or switching AlphAI keys with the brief open
   loads a new snapshot under the new key.
+
+![Full-width Morning Brief with a news story marked on the NVDA chart](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/brief.png)
 
 ### 8 Portfolio: what you hold and what it did
 
@@ -734,7 +752,10 @@ Press `Esc` to cancel without saving.
 adds news, filings and earnings. Prices are next (the source, where pre and
 after hours come from, the poll interval), then the keys of the other price
 sources. Those are optional: the default source needs none, and each row
-says what its source would give you instead. News and look close the list.
+says what its source would give you instead. News, Views and Look follow.
+In Views, **Default view** sets the first tab at launch. **Summary opens**
+chooses what you see each time you enter Summary. Use `←` and `→` to change
+either choice. The `x` and `B` keys in Summary only affect the current visit.
 The bottom of the box explains the row under the cursor: what it covers,
 what each choice means and what it costs. Save
 writes all of it, plus the watchlist on screen, to the config file. `}` and `{` walk the color presets live, `z` hides the header
@@ -1577,7 +1598,7 @@ insider_min_score = 1     # insider feed filter, 1 shows every filing; the score
 insider_chart = "3m"      # insider trades chart window at start: 3m | 12m | off
 insider_decision = "all"  # insider sales at start: all | discretionary | routine (f cycles)
 split_layout = "desk"     # split view at start: desk | overview | chart (x cycles)
-summary_layout = "cards"  # summary view at start: cards | heatmap | compare (x cycles)
+summary_layout = "auto"   # auto | cards | heatmap | compare | brief
 alphai_ttl_secs = 300     # news/sentiment/insider cache lifetime, 30 to 86400
 
 [chart]

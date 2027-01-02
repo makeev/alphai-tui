@@ -1,4 +1,4 @@
-//! An explicit visit to the brief asks once. A slow reader can leave it on
+//! A visit to the brief asks once. A slow reader can leave it on
 //! screen all day without spending another request, even after the TTL.
 
 use std::time::Instant;
@@ -13,8 +13,12 @@ use crate::ui::ViewId;
 #[derive(Default)]
 pub(crate) struct Brief {
     pub open: bool,
+    /// Resolve Auto on the first frame of a visit, when the body size is known.
+    pub(super) auto_pending: bool,
     pub data: Option<Box<Snapshot>>,
     pub selected: usize,
+    // A shared story can be read from any of its matching price cards.
+    card: Option<usize>,
     pub list_top: usize,
     pub scroll: u16,
     // The local spellings we asked about. The server may merge share classes.
@@ -46,6 +50,12 @@ impl<'a> Item<'a> {
                 .map(String::as_str),
             Self::Story(e) | Self::Filing(e) => e.ticker(watchlist),
         }
+    }
+
+    fn matches_card(self, watchlist: &'a [String], idx: usize) -> bool {
+        watchlist
+            .get(idx)
+            .is_some_and(|s| self.ticker(std::slice::from_ref(s)).is_some())
     }
 
     // An article id distinguishes individual transactions in the same filing.
@@ -87,6 +97,7 @@ impl Brief {
                 .is_some_and(|s| items(s).nth(row).is_some())
         {
             self.selected = row;
+            self.card = None;
             self.scroll = 0;
         }
     }
@@ -124,13 +135,65 @@ impl App {
     }
 
     pub(super) fn toggle_brief(&mut self) {
+        self.brief.auto_pending = false;
         self.brief.open = !self.brief.open;
         self.brief.requested = self.brief.open;
+    }
+
+    /// Resizing a window never opts into a request or reopens a closed panel.
+    pub(crate) fn resolve_summary_start(&mut self, fits: bool) {
+        if std::mem::take(&mut self.brief.auto_pending)
+            && fits
+            && self.alphai_enabled
+            && self.summary_layout == super::SummaryLayout::Cards
+            && !brief::askable(&self.symbols).is_empty()
+        {
+            self.toggle_brief();
+        }
+    }
+
+    /// The cards track the event, leaving the underlying watchlist cursor
+    /// alone so closing the brief restores the previous selection.
+    pub(crate) fn brief_cursor(&self) -> Option<usize> {
+        self.brief
+            .card
+            .or_else(|| self.watchlist_index(self.brief.item()?.ticker(&self.symbols)?))
+    }
+
+    pub(crate) fn brief_ticker(&self) -> Option<&str> {
+        self.symbols.get(self.brief_cursor()?).map(String::as_str)
+    }
+
+    pub(super) fn choose_brief_card(&mut self, idx: usize) {
+        let Some(symbol) = self.symbols.get(idx) else {
+            return;
+        };
+        let Some(data) = self.brief.data.as_deref() else {
+            return;
+        };
+        // A shared story can be read against another listing without
+        // losing the reader's place to an earlier story about that ticker.
+        let matches = |item: Item<'_>| item.matches_card(&self.symbols, idx);
+        if self.brief.item().is_some_and(matches) {
+            self.brief.card = Some(idx);
+            return;
+        }
+        let row = items(data).position(matches);
+        if let Some(row) = row {
+            self.brief.select(row);
+            self.brief.card = Some(idx);
+        } else {
+            self.notice = Some((
+                format!("No entry for {symbol} in this brief"),
+                Instant::now(),
+            ));
+        }
     }
 
     /// Adding a price-only symbol or the 101st ticker changes nothing on
     /// the wire. For a different list wait for r or another explicit visit.
     pub(super) fn brief_watchlist_changed(&mut self) {
+        self.brief.card = None;
         if self.brief.asked != brief::askable(&self.symbols) {
             self.brief = Brief {
                 open: self.brief.open,
@@ -197,15 +260,21 @@ impl App {
         match result {
             Ok(data) => {
                 self.alphai_errors.remove(brief::KEY);
-                let same = self
-                    .brief
-                    .item()
-                    .and_then(|current| items(&data).position(|row| row.same(current)));
-                if same.is_none() {
+                let same = self.brief.item().and_then(|current| {
+                    items(&data).enumerate().find(|(_, row)| row.same(current))
+                });
+                if let Some((index, row)) = same {
+                    self.brief.selected = index;
+                    self.brief.card = self
+                        .brief
+                        .card
+                        .filter(|&idx| row.matches_card(&self.symbols, idx));
+                } else {
+                    self.brief.selected = 0;
+                    self.brief.card = None;
                     self.brief.list_top = 0;
                     self.brief.scroll = 0;
                 }
-                self.brief.selected = same.unwrap_or(0);
                 self.brief.data = Some(data);
                 self.brief.fetched = Some(Instant::now());
             }

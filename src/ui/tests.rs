@@ -67,6 +67,13 @@ fn empty_app(symbols: Vec<String>) -> App {
 fn empty_app_with_cmds(
     symbols: Vec<String>,
 ) -> (App, tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) {
+    app_with_ui(symbols, UiDefaults::default())
+}
+
+fn app_with_ui(
+    symbols: Vec<String>,
+    ui: UiDefaults,
+) -> (App, tokio::sync::mpsc::UnboundedReceiver<alphai::Cmd>) {
     let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let (alphai_tx, alphai_rx) = tokio::sync::mpsc::unbounded_channel();
     let source = make_source("yahoo", &Config::default()).unwrap();
@@ -89,7 +96,7 @@ fn empty_app_with_cmds(
         theme: Theme::default(),
         theme_name: crate::theme::DEFAULT_PRESET,
         chart: ChartDefaults::default(),
-        ui: UiDefaults::default(),
+        ui,
         keymap: crate::keymap::Keymap::default(),
         alphai_enabled: true,
         config_error: None,
@@ -4332,6 +4339,124 @@ fn settings_news_layout_row_persists_the_layout() {
     press(&mut app, KeyCode::Right);
     assert_eq!(app.news_layout, NewsLayout::Chart);
     assert_eq!(app.settings_merged_config().ui, None);
+}
+
+#[test]
+fn settings_default_view_cycles_the_registry_without_switching_tabs() {
+    let mut app = empty_app(vec!["AAPL".into()]);
+    press(&mut app, KeyCode::Char('3'));
+    app.open_settings();
+    app.settings.cursor = settings_rows()
+        .iter()
+        .position(|row| matches!(row, SettingsRow::DefaultView))
+        .unwrap();
+    for (i, view) in ui::VIEWS.iter().enumerate() {
+        let screen = render(&mut app);
+        let value = format!("‹ {}:{} ›", ui::view_digit(i), view.title());
+        assert!(screen.contains(&value), "{screen}");
+        let cfg = app.settings_merged_config();
+        let (resolved, warnings) = crate::config::resolve(&cfg, None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(resolved.ui.view_idx, i);
+        assert_eq!(app.view_id(), ui::ViewId::Table);
+        press(&mut app, KeyCode::Right);
+    }
+    assert_eq!(
+        app.settings.default_view_choice,
+        ui::view_index(ui::ViewId::Split)
+    );
+    press(&mut app, KeyCode::Left);
+    assert_eq!(app.settings.default_view_choice, ui::VIEWS.len() - 1);
+    press(&mut app, KeyCode::Esc);
+    app.open_settings();
+    assert_eq!(
+        app.settings.default_view_choice,
+        ui::view_index(ui::ViewId::Split)
+    );
+}
+
+#[test]
+fn settings_summary_opens_only_on_save_and_survives_temporary_changes() {
+    use crate::app::{SummaryLayout, SummaryStart};
+    let (mut app, mut cmds) = empty_app_with_cmds(vec!["AAPL".into()]);
+    cache_empty_calendar(&mut app);
+    let path = std::env::temp_dir().join(format!("alphai-views-{}.toml", std::process::id()));
+    app.config_path = Some(path.clone());
+    let row = settings_rows()
+        .iter()
+        .position(|row| matches!(row, SettingsRow::SummaryOpens))
+        .unwrap();
+    let save = |app: &mut App| {
+        app.settings.cursor = settings_rows().len() - 1;
+        press(app, KeyCode::Enter);
+        assert!(!app.settings.open, "{:?}", app.settings.message);
+    };
+    press(&mut app, KeyCode::Char('7'));
+    press(&mut app, KeyCode::Char('x'));
+    app.open_settings();
+    app.settings.cursor = row;
+    assert_eq!(app.settings.summary_choice, SummaryStart::Auto);
+    press(&mut app, KeyCode::Left);
+    let screen = render_sized(&mut app, 110, 40);
+    assert!(
+        screen.contains("‹ brief ›") && screen.contains("wide screens"),
+        "{screen}"
+    );
+    press(&mut app, KeyCode::Esc);
+    app.ensure_alphai_data();
+    assert!(!app.in_brief() && cmds.try_recv().is_err());
+    assert_eq!(app.summary_layout, SummaryLayout::Heatmap);
+
+    app.open_settings();
+    assert_eq!(app.settings.summary_choice, SummaryStart::Auto);
+    app.settings.default_view_choice = ui::view_index(ui::ViewId::Summary);
+    app.settings.cursor = row;
+    press(&mut app, KeyCode::Left);
+    save(&mut app);
+    assert!(app.in_brief());
+    let cfg = crate::config::load_from(&path).unwrap().unwrap();
+    let (resolved, warnings) = crate::config::resolve(&cfg, None);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(resolved.ui.view_idx, ui::view_index(ui::ViewId::Summary));
+    assert_eq!(resolved.ui.summary_start, SummaryStart::Brief);
+
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('x'));
+    app.open_settings();
+    app.settings.every_input = "30".into();
+    save(&mut app);
+    assert!(!app.in_brief());
+    assert_eq!(app.summary_layout, SummaryLayout::Heatmap);
+    press(&mut app, KeyCode::Char('3'));
+    press(&mut app, KeyCode::Char('7'));
+    assert!(app.in_brief());
+    app.open_settings();
+    app.settings.cursor = row;
+    press(&mut app, KeyCode::Left);
+    save(&mut app);
+    assert!(!app.in_brief());
+    assert_eq!(app.summary_layout, SummaryLayout::Compare);
+
+    // Saving cards is an explicit opt-out even on a large terminal.
+    app.open_settings();
+    app.settings.cursor = row;
+    for _ in 0..2 {
+        press(&mut app, KeyCode::Left);
+    }
+    save(&mut app);
+    let cfg = crate::config::load_from(&path).unwrap().unwrap();
+    assert_eq!(cfg.ui.unwrap().summary_layout.as_deref(), Some("cards"));
+    let _ = render_sized(&mut app, 190, 48);
+    assert!(!app.in_brief());
+    app.open_settings();
+    app.settings.cursor = row;
+    press(&mut app, KeyCode::Left);
+    save(&mut app);
+    let cfg = crate::config::load_from(&path).unwrap().unwrap();
+    assert_eq!(cfg.ui.unwrap().summary_layout, None);
+    let _ = render_sized(&mut app, 190, 48);
+    assert!(app.in_brief());
+    std::fs::remove_file(path).unwrap();
 }
 
 /// The Panels row switches between frame lines and tinted panels live, and
