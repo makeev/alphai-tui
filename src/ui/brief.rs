@@ -49,6 +49,28 @@ pub(super) fn render(f: &mut Frame, area: Rect, app: &mut App, placement: Placem
     if area.is_empty() {
         return;
     }
+    // The sidebar already has this control above the price cards. Keep it
+    // reachable without a footer even while loading or waiting for a key.
+    let mut spans = Vec::new();
+    let mut pills = keycap::Pills::new();
+    if placement == Placement::Standalone {
+        super::summary::brief_button(app, &mut spans, &mut pills, "hide brief");
+    }
+    let button = Line::from(spans);
+    if button.width() > 0 && button.width() + 18 <= usize::from(area.width) {
+        let width = button.width() as u16;
+        let x = area.right() - width - 1;
+        render_body(f, area, app, placement, x - area.x);
+        f.render_widget(button, Rect::new(x, area.y, width, 1));
+        app.hits
+            .buttons
+            .extend(keycap::place(pills, x, area.y, area.right()));
+    } else {
+        render_body(f, area, app, placement, area.width);
+    }
+}
+
+fn render_body(f: &mut Frame, area: Rect, app: &mut App, placement: Placement, title_width: u16) {
     if !app.alphai_enabled {
         news::render_connect(f, area, app, "Morning Brief");
         return;
@@ -77,7 +99,7 @@ pub(super) fn render(f: &mut Frame, area: Rect, app: &mut App, placement: Placem
     };
     let now = app.now();
     let mut body = area;
-    let mut heading = header(app, data, now, area.width, placement);
+    let mut heading = header(app, data, now, title_width, area.width, placement);
     for notice in notices(app, data) {
         let style = theme.subtle().bold();
         if placement == Placement::Sidebar
@@ -390,6 +412,7 @@ fn header(
     app: &App,
     data: &Snapshot,
     now: DateTime<Utc>,
+    title_width: u16,
     width: u16,
     placement: Placement,
 ) -> Vec<Line<'static>> {
@@ -398,12 +421,15 @@ fn header(
         .format("%b %d %H:%M")
         .to_string();
     let mut line = theme.heading(" Morning Brief ");
-    line.push_span(Span::styled(format!("· 24h · {stamp} ET"), theme.subtle()));
+    let time = format!("· 24h · {stamp} ET");
+    if line.width() + time.width() <= title_width.into() {
+        line.push_span(Span::styled(time, theme.subtle()));
+    }
     let right = if placement == Placement::Standalone {
         portfolio_line(
             app,
             now,
-            usize::from(width).saturating_sub(line.width() + 2),
+            usize::from(title_width).saturating_sub(line.width() + 2),
         )
     } else {
         Line::default()
@@ -412,14 +438,14 @@ fn header(
         1 => " · 1 ticker".to_owned(),
         n => format!(" · {n} tickers"),
     };
-    if line.width() + count.width() + right.width() + 2 <= width.into() {
+    if line.width() + count.width() + right.width() + 2 <= title_width.into() {
         line.push_span(Span::styled(count, theme.subtle()));
     }
     if right.width() == 0 {
         return vec![line];
     }
-    if line.width() + right.width() + 2 <= width.into() {
-        line.push_span(" ".repeat(usize::from(width) - line.width() - right.width() - 1));
+    if line.width() + right.width() + 2 <= title_width.into() {
+        line.push_span(" ".repeat(usize::from(title_width) - line.width() - right.width() - 1));
         line.spans.extend(right.spans);
         vec![line]
     } else if right.width() <= width.into() {

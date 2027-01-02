@@ -379,19 +379,13 @@ pub fn parse_key(spec: &str) -> Result<KeyCombo, String> {
         (Some(_), Some(_)) => named_key(rest).ok_or_else(bad)?,
         (None, _) => return Err(bad()),
     };
-    // Fold SHIFT the way `normalize` folds live events.
-    let combo = match code {
-        KeyCode::Tab if mods.contains(KeyModifiers::SHIFT) => KeyCombo {
-            code: KeyCode::BackTab,
-            mods: mods - KeyModifiers::SHIFT,
-        },
-        KeyCode::Char(c) if mods.contains(KeyModifiers::SHIFT) => KeyCombo {
-            code: KeyCode::Char(c.to_ascii_uppercase()),
-            mods: mods - KeyModifiers::SHIFT,
-        },
-        code => KeyCombo { code, mods },
+    let code = match code {
+        KeyCode::Char(c) if mods.contains(KeyModifiers::SHIFT) => {
+            KeyCode::Char(c.to_ascii_uppercase())
+        }
+        code => code,
     };
-    Ok(combo)
+    Ok(normalize(code, mods))
 }
 
 /// Multi-character base names, with the common aliases.
@@ -436,13 +430,16 @@ fn is_reserved(c: &KeyCombo) -> bool {
     }
 }
 
-/// Crossterm reports a shifted letter as the uppercase char WITH the SHIFT
-/// modifier; bindings store just the uppercase char, so SHIFT is stripped
-/// for Char codes (shift-Tab already arrives as BackTab).
+/// Uppercase letters and BackTab already encode Shift. Some terminals
+/// report the modifier too, including the usual CSI Z for Shift+Tab.
 fn normalize(code: KeyCode, mods: KeyModifiers) -> KeyCombo {
     match code {
-        KeyCode::Char(c) => KeyCombo {
-            code: KeyCode::Char(c),
+        KeyCode::Tab if mods.contains(KeyModifiers::SHIFT) => KeyCombo {
+            code: KeyCode::BackTab,
+            mods: mods - KeyModifiers::SHIFT,
+        },
+        KeyCode::Char(_) | KeyCode::BackTab => KeyCombo {
+            code,
             mods: mods - KeyModifiers::SHIFT,
         },
         code => KeyCombo { code, mods },
@@ -521,6 +518,12 @@ mod tests {
             map.resolve(&KeyEvent::from(KeyCode::BackTab)),
             Some(Action::PrevView)
         );
+        for code in [KeyCode::BackTab, KeyCode::Tab] {
+            assert_eq!(
+                map.resolve(&KeyEvent::new(code, KeyModifiers::SHIFT)),
+                Some(Action::PrevView)
+            );
+        }
         assert_eq!(map.resolve(&KeyEvent::from(KeyCode::Char('w'))), None);
         // Ctrl-modified chars are distinct from plain ones.
         let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);

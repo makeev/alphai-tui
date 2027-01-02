@@ -846,6 +846,9 @@ impl App {
     /// When the feed the cursor just landed on may be fetched, while that is
     /// still ahead: the event loop wakes for it.
     pub(super) fn feed_rest_until(&self, now: Instant) -> Option<Instant> {
+        if self.in_brief() {
+            return self.brief.defer_until.filter(|&at| at > now);
+        }
         let at = self.ticker_moved.filter(|_| self.split_overview())? + FEED_REST;
         (at > now).then_some(at)
     }

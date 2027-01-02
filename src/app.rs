@@ -1433,9 +1433,13 @@ impl App {
             Action::Position => self.open_position_prompt(),
             Action::PriceAlert => self.open_alert_prompt(),
             Action::FindTicker => self.open_ticker_search(),
-            Action::NextView => self.switch_view((self.view_idx + 1) % ui::VIEWS.len()),
-            Action::PrevView => {
-                self.switch_view((self.view_idx + ui::VIEWS.len() - 1) % ui::VIEWS.len())
+            Action::NextView | Action::PrevView => {
+                let n = ui::VIEWS.len();
+                let step = if action == Action::NextView { 1 } else { n - 1 };
+                self.switch_view((self.view_idx + step) % n);
+                if self.view_id() == ui::ViewId::Summary && self.brief.auto_pending {
+                    self.brief.defer_until = Some(Instant::now() + feeds::FEED_REST);
+                }
             }
             Action::Settings => self.open_settings(),
             Action::Help => {
@@ -1490,7 +1494,16 @@ impl App {
             }
             // The brief is separate from the three local layouts. Cycling them
             // never asks AlphAI for a watchlist.
-            Action::Brief if summary_view => self.toggle_brief(),
+            Action::Brief if summary_view => {
+                self.toggle_brief();
+                self.brief.defer_until = None;
+                self.brief.chosen = self.brief.open;
+            }
+            Action::Up | Action::Down
+                if self.in_brief() && self.brief.data.is_none() && !self.hits.cards.is_empty() =>
+            {
+                self.move_summary(if action == Action::Up { -1 } else { 1 });
+            }
             Action::Up if self.in_brief() => self.brief.step(-1),
             Action::Down if self.in_brief() => self.brief.step(1),
             Action::Left | Action::Right if self.in_brief() => {
@@ -1507,7 +1520,17 @@ impl App {
                     open_url(&url);
                 }
             }
-            Action::CycleLayout | Action::CycleScope if self.in_brief() => self.toggle_brief(),
+            // In the sidebar f sorts the visible cards and x goes from
+            // those cards to the heatmap. A standalone brief still exits.
+            Action::CycleLayout if self.in_brief() => {
+                self.toggle_brief();
+                if !self.hits.cards.is_empty() {
+                    self.summary_layout = SummaryLayout::Cards.next();
+                }
+            }
+            Action::CycleScope if self.in_brief() && self.hits.cards.is_empty() => {
+                self.toggle_brief();
+            }
             // Summary: x picks the layout, f the order; the cursor walks the
             // tickers in the order on screen.
             Action::CycleLayout if split_view => {
@@ -2232,6 +2255,7 @@ impl App {
     fn switch_view(&mut self, idx: usize) {
         use ui::ViewId;
 
+        self.brief.defer_until = None;
         self.earnings_target = None;
         if idx != self.view_idx {
             if matches!(
@@ -2241,7 +2265,7 @@ impl App {
                 if self.off_watchlist.is_some() {
                     self.select_symbol(self.selected);
                 }
-            } else if self.in_brief() {
+            } else if self.in_brief() && self.brief.chosen {
                 if let Some(symbol) = self.brief_ticker() {
                     self.follow_ticker(symbol.to_owned());
                 }

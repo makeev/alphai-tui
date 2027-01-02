@@ -487,6 +487,10 @@ have positions, the app calculates the day's gain or loss on your computer.
   story appears below the list. Its price card is highlighted on the right.
   Click another chart to see the same story for that ticker if it matches.
   Otherwise the brief jumps to the ticker's first entry.
+  Passing through Summary keeps your watchlist selection. Pick an event
+  to follow its ticker into Chart or News.
+- With the sidebar open, `f` sorts the charts and `x` switches to the
+  heatmap. Press `B` to return to the brief.
 - Press `B` or click **brief** at the top or bottom of Summary to open it
   manually. On a smaller screen the brief takes the full width. When space
   permits, a diamond on a separate chart marks the bar the story came out
@@ -505,8 +509,12 @@ have positions, the app calculates the day's gain or loss on your computer.
   The brief flags unknown symbols and says when a section contains only
   the top results. Reading it costs no more requests. Reopening it within
   five minutes reuses the snapshot by default (`[ui] alphai_ttl_secs`).
+  When you cycle through tabs, **auto** waits 600 ms before requesting
+  a brief. Go straight to `7` to open it immediately.
   Press `r` for a fresh snapshot, after editing your watchlist or to retry
-  a failed request. Connecting or switching AlphAI keys with the brief open
+  a failed request. If the first request failed, `7` shows cards on your
+  next visit. Press `B` then `r` to try again.
+  Connecting or switching AlphAI keys with the brief open
   loads a new snapshot under the new key.
 
 ![Full-width Morning Brief with a news story marked on the NVDA chart](https://raw.githubusercontent.com/makeev/alphai-tui/main/assets/brief.png)

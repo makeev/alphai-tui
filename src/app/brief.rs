@@ -15,6 +15,10 @@ pub(crate) struct Brief {
     pub open: bool,
     /// Resolve Auto on the first frame of a visit, when the body size is known.
     pub(super) auto_pending: bool,
+    /// Tabbing through Summary should not spend a request.
+    pub(super) defer_until: Option<Instant>,
+    /// Follow the event into another view only after an explicit choice.
+    pub(super) chosen: bool,
     pub data: Option<Box<Snapshot>>,
     pub selected: usize,
     // A shared story can be read from any of its matching price cards.
@@ -90,12 +94,16 @@ impl Brief {
     }
 
     pub fn select(&mut self, row: usize) {
-        if row != self.selected
-            && self
-                .data
-                .as_deref()
-                .is_some_and(|s| items(s).nth(row).is_some())
+        if self
+            .data
+            .as_deref()
+            .and_then(|s| items(s).nth(row))
+            .is_none()
         {
+            return;
+        }
+        self.chosen = true;
+        if row != self.selected {
             self.selected = row;
             self.card = None;
             self.scroll = 0;
@@ -136,7 +144,11 @@ impl App {
 
     pub(super) fn toggle_brief(&mut self) {
         self.brief.auto_pending = false;
+        self.brief.chosen = false;
         self.brief.open = !self.brief.open;
+        if !self.brief.open {
+            self.brief.defer_until = None;
+        }
         self.brief.requested = self.brief.open;
     }
 
@@ -145,6 +157,7 @@ impl App {
         if std::mem::take(&mut self.brief.auto_pending)
             && fits
             && self.alphai_enabled
+            && (self.brief.data.is_some() || !self.alphai_errors.contains_key(brief::KEY))
             && self.summary_layout == super::SummaryLayout::Cards
             && !brief::askable(&self.symbols).is_empty()
         {
@@ -169,12 +182,14 @@ impl App {
             return;
         };
         let Some(data) = self.brief.data.as_deref() else {
+            self.select_symbol(idx);
             return;
         };
         // A shared story can be read against another listing without
         // losing the reader's place to an earlier story about that ticker.
         let matches = |item: Item<'_>| item.matches_card(&self.symbols, idx);
         if self.brief.item().is_some_and(matches) {
+            self.brief.chosen = true;
             self.brief.card = Some(idx);
             return;
         }
@@ -208,6 +223,7 @@ impl App {
     }
 
     pub(super) fn refresh_brief(&mut self) {
+        self.brief.defer_until = None;
         // After a watchlist edit the outstanding request is for the old
         // list. Remember the refresh until that response has been discarded.
         if !self.inflight.contains(brief::KEY) || self.brief.asked.is_empty() {
@@ -218,9 +234,14 @@ impl App {
     }
 
     pub(super) fn ensure_brief(&mut self, clock: Instant) {
-        if !self.in_brief() || !self.brief.requested || self.inflight.contains(brief::KEY) {
+        if !self.in_brief()
+            || !self.brief.requested
+            || self.inflight.contains(brief::KEY)
+            || self.brief.defer_until.is_some_and(|at| clock < at)
+        {
             return;
         }
+        self.brief.defer_until = None;
         self.brief.requested = false;
         if self.alphai_errors.contains_key(brief::KEY)
             || self
@@ -270,6 +291,9 @@ impl App {
                         .card
                         .filter(|&idx| row.matches_card(&self.symbols, idx));
                 } else {
+                    if self.brief.data.is_some() {
+                        self.brief.chosen = false;
+                    }
                     self.brief.selected = 0;
                     self.brief.card = None;
                     self.brief.list_top = 0;

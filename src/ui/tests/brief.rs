@@ -117,6 +117,108 @@ fn auto_decides_once_per_visit_and_never_opens_on_resize() {
 }
 
 #[test]
+fn auto_visits_follow_only_an_event_chosen_on_this_visit() {
+    let (mut app, _) = setup();
+    let _ = render_sized(&mut app, 160, 27);
+    arrive(&mut app, Ok(snapshot()));
+    assert_eq!(app.focused_symbol(), "MSFT");
+    press(&mut app, KeyCode::Char('2'));
+    assert_eq!(app.selected_symbol(), "AAPL");
+    press(&mut app, KeyCode::Char('7'));
+    let _ = render_sized(&mut app, 160, 27);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Char('4'));
+    assert_eq!(app.selected_symbol(), "MSFT");
+    press(&mut app, KeyCode::Char('3'));
+    press(&mut app, KeyCode::Up);
+    assert_eq!(app.selected_symbol(), "AAPL");
+    press(&mut app, KeyCode::Char('7'));
+    let _ = render_sized(&mut app, 160, 27);
+    assert_eq!(app.focused_symbol(), "MSFT");
+    press(&mut app, KeyCode::Char('1'));
+    assert_eq!(app.selected_symbol(), "AAPL");
+    press(&mut app, KeyCode::Char('7'));
+    let _ = render_sized(&mut app, 160, 27);
+    let (card, _) = app.hits.cards[1];
+    click(
+        &mut app,
+        card.x,
+        card.y,
+        MouseEventKind::Down(MouseButton::Left),
+    );
+    press(&mut app, KeyCode::Char('4'));
+    assert_eq!(app.selected_symbol(), "MSFT");
+}
+
+#[test]
+fn tabbing_through_summary_spends_no_brief_request() {
+    for (from, key) in [('6', KeyCode::Tab), ('8', KeyCode::BackTab)] {
+        let (mut app, mut cmds) = setup();
+        let now = Instant::now();
+        let later = now + std::time::Duration::from_secs(2);
+        for stay in [false, true] {
+            press(&mut app, KeyCode::Char(from));
+            press(&mut app, key);
+            let _ = render_sized(&mut app, 160, 27);
+            assert!(app.in_brief());
+            app.ensure_alphai_data_at(app.now(), now);
+            assert!(cmds.try_recv().is_err());
+            if !stay {
+                press(&mut app, KeyCode::Char('3'));
+            }
+            app.ensure_alphai_data_at(app.now(), later);
+            if stay {
+                assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchBrief(_))));
+            }
+            assert!(cmds.try_recv().is_err());
+        }
+    }
+}
+
+#[test]
+fn sidebar_shortcuts_act_on_the_visible_price_cards() {
+    let (mut app, _) = setup();
+    let _ = render_sized(&mut app, 160, 27);
+    arrive(&mut app, Ok(snapshot()));
+    let order = app.summary_order;
+    press(&mut app, KeyCode::Char('f'));
+    assert!(app.in_brief());
+    assert_eq!(app.summary_order, order.next());
+    press(&mut app, KeyCode::Char('x'));
+    assert!(!app.in_brief());
+    assert_eq!(app.summary_layout, crate::app::SummaryLayout::Heatmap);
+}
+
+#[test]
+fn an_unavailable_brief_keeps_prices_usable_and_does_not_auto_retry() {
+    let (mut app, mut cmds) = setup();
+    let _ = render_sized(&mut app, 160, 27);
+    app.ensure_alphai_data();
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchBrief(_))));
+    arrive(&mut app, Err("API 429".into()));
+    let _ = render_sized(&mut app, 160, 27);
+    let (card, _) = app.hits.cards[1];
+    click(
+        &mut app,
+        card.x,
+        card.y,
+        MouseEventKind::Down(MouseButton::Left),
+    );
+    assert_eq!(app.selected_symbol(), "MSFT");
+    press(&mut app, KeyCode::Char('3'));
+    press(&mut app, KeyCode::Char('7'));
+    let _ = render_sized(&mut app, 160, 27);
+    assert!(!app.in_brief());
+    app.ensure_alphai_data();
+    assert!(cmds.try_recv().is_err());
+    press(&mut app, KeyCode::Char('B'));
+    press(&mut app, KeyCode::Char('r'));
+    app.ensure_alphai_data();
+    assert!(matches!(cmds.try_recv(), Ok(alphai::Cmd::FetchBrief(_))));
+}
+
+#[test]
 fn auto_needs_a_key_and_eligible_symbols_and_respects_saved_price_layouts() {
     use crate::app::SummaryLayout;
     for (layout, key, symbol, expected) in [

@@ -260,7 +260,12 @@ fn render_strip(f: &mut Frame, area: Rect, app: &App, now: DateTime<Utc>) -> Vec
     })
 }
 
-fn brief_button(app: &App, spans: &mut Vec<Span<'static>>, pills: &mut Pills, label: &str) {
+pub(super) fn brief_button(
+    app: &App,
+    spans: &mut Vec<Span<'static>>,
+    pills: &mut Pills,
+    label: &str,
+) {
     let button = Some(Button::Key(Action::Brief));
     spans.push(Span::raw(" "));
     if let Some(key) = keycap::key_word(app, Action::Brief) {
@@ -464,7 +469,7 @@ fn columns(area: Rect, count: usize, min_w: u16, max: usize) -> usize {
 }
 
 fn render_cards(f: &mut Frame, area: Rect, app: &mut App, order: &[usize], now: DateTime<Utc>) {
-    let cursor = if app.in_brief() {
+    let cursor = if app.in_brief() && app.brief.data.is_some() {
         app.brief_cursor()
     } else {
         Some(app.selected)

@@ -143,6 +143,48 @@ fn summary_keeps_a_clickable_brief_toggle_in_the_footer() {
     }
 }
 
+#[test]
+fn brief_header_closes_with_a_click_even_without_the_footer() {
+    for bare in [false, true] {
+        let mut app = fake_app();
+        app.view_idx = ui::view_index(ui::ViewId::Summary);
+        app.positions.push(Position {
+            symbol: "AAPL".into(),
+            qty: 10.,
+            avg_price: 101.,
+        });
+        app.frozen_now = chrono::DateTime::from_timestamp(1_700_010_000, 0);
+        super::press(&mut app, KeyCode::Char('B'));
+        if bare {
+            super::press(&mut app, KeyCode::Char('z'));
+        }
+        assert_eq!(app.bare, bare);
+        let expected = if bare { 1 } else { 2 };
+        let loading = draw(&mut app, 110, 32);
+        assert_eq!(loading.matches("⇧B  hide brief").count(), expected);
+        app.brief.data = Some(Box::default());
+        for width in [180, 110] {
+            let frame = draw(&mut app, width, 32);
+            assert_eq!(frame.matches("⇧B  hide brief").count(), expected);
+            assert!(frame.contains("Portfolio today +145.00 USD"), "{frame}");
+        }
+        let (r, _) = app
+            .hits
+            .buttons
+            .iter()
+            .find(|(r, b)| *b == Button::Key(Action::Brief) && r.y < 31)
+            .copied()
+            .unwrap();
+        assert!(app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: r.x,
+            row: r.y,
+            modifiers: KeyModifiers::NONE,
+        }));
+        assert!(!app.in_brief());
+    }
+}
+
 /// The chart's title lists the presets behind their key and the session
 /// switch behind its own; the bottom border carries the chart's switches,
 /// each lit while on. A click works like the key.

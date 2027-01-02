@@ -19,6 +19,9 @@ apt repository joined later, and carry every version since.
   key and at least 160 columns and 24 usable rows. One request covers up to
   100 supported watchlist tickers. Positions stay local. Resizing never
   triggers a request. Choose **cards** to open charts alone.
+- Moving through Summary with `Tab` keeps your selected ticker. In auto
+  mode, a quick pass skips the brief request. `Shift+Tab` now goes back
+  even on terminals that report the Shift modifier twice.
 
 ## 0.50.0 - 2027-01-01
 
